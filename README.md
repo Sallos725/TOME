@@ -1,0 +1,90 @@
+# TOME — Typed Ontology & Markdown Engine
+
+**TOME**은 **Docs-as-Code(문서 기반 SSOT + Git 원자적 커밋 + AI 에이전트 협업)** 방식으로 RisuAI 봇·로어북·모듈을 제작하기 위한 범용 **컴파일러 · 검증기 · 로컬 웹 스튜디오**입니다.
+
+> **Core Principle**: 앱 전용 DB를 두지 않습니다. **Git 저장소의 마크다운과 `bot.yaml`이 유일한 진실의 원천(SSOT)**이며, TOME은 이를 읽고 검증·시뮬레이션·시각화·패키징하는 계층입니다.
+
+---
+
+## 왜 TOME인가?
+
+| 관심사 | 기존 GUI 봇 에디터 | TOME (Docs-as-Code) |
+| :--- | :--- | :--- |
+| **SSOT & 버전 관리** | 내부 DB/단일 JSON 중심 (diff·병합 어려움) | 1인 1파일 마크다운 + 선언적 `bot.yaml` + Git 원자적 커밋 |
+| **AI 에이전트 협업** | MCP/GUI 승인 경유 또는 수동 복사 | 파일시스템 직접 편집 + `tome check` / `tome build` CLI 피드백 루프 |
+| **검증·디버깅 UX** | 실제 채팅에서 시행착오 | CBS·토글·키워드 정적 린트, 토큰 예산 분석, JS 정규식/HUD 실시간 프리뷰 |
+| **다중 봇 재사용** | 프로젝트마다 빌드 스크립트 복붙 | 단일 CLI + 프로젝트별 `bot.yaml` 선언으로 무제한 재사용 |
+
+---
+
+## 아키텍처 개요
+
+```mermaid
+flowchart TD
+    subgraph SSOT["Bot Git Repository (SSOT)"]
+        YAML["bot.yaml (Manifest)"]
+        WORLD["world/ (Design Bible)"]
+        BOT["bot/ (Markdown + Frontmatter, CSS, Scripts)"]
+        ASSETS["assets/ (Portraits, UI Images)"]
+    end
+
+    subgraph TOME["TOME (TypeScript Monorepo / Package)"]
+        CORE["Layer 1: Core Engine\nParser · Linter · Token Budget · Simulator · Compiler"]
+        CLI["Layer 2: CLI (tome)\ninit · check · probe · build · studio"]
+        WEB["Layer 3: Local Web Studio (localhost)\nHealth · Live Lab · Roster & Web · Docs Sync"]
+    end
+
+    subgraph OUT["RisuAI Artifacts (dist/)"]
+        JSON["V3 Card (.json) & Lorebook (.json)"]
+        CHARX["Character Package (.charx)"]
+        RISUM["RisuAI Module (.risum)"]
+    end
+
+    SSOT -->|"Read & File Watch"| CORE
+    CORE --> CLI
+    CORE --> WEB
+    CLI --> OUT
+    WEB -->|"Trigger Build / Preview"| OUT
+```
+
+상세 설계는 [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md)를 참고하세요.
+
+---
+
+## 주요 기능 (3대 기둥)
+
+1. **빌드 & 패키징 (`tome build`, `tome init`)**
+   - 마크다운 + Frontmatter + CSS + 정규식 + 에셋 → RisuAI **V3 `.json`**, 에셋 포함 **`.charx`**, 모듈 **`.risum`** 원클릭 컴파일.
+   - 새 봇 프로젝트 스캐폴딩 (`bot.yaml`, 폴더 컨벤션, `AGENTS.md` 포함).
+2. **검증 & 디버깅 (`tome check`, `tome probe`, `tome studio`)**
+   - **정적 린터**: CBS `{{#when}}...{{/when}}` 짝 불일치, 미선언/미사용 토글 변수, 빈 키·1글자 키 오발동 위험, JS `RegExp` 컴파일 오류 탐지.
+   - **토큰 예산 리포트**: `alwaysActive` 고정 토큰 + 키워드 동시 발동 시나리오별 토큰 추정.
+   - **Live Lab (로컬 웹 프리뷰)**: 테스트 문장에 따른 로어북 발동 순서(`insertorder`) 시뮬레이션 및 `customScripts` + `backgroundHTML(Style.css)` 핫리로드 렌더링.
+3. **군상극 & 문서 워크플로우 (`Roster & Web`, `Docs Sync`)**
+   - 50인 이상 대규모 군상극용 세력별 매트릭스(파일 ↔ 요약 목록 ↔ 토글 ↔ 초상화 ↔ 필수 섹션 체크).
+   - NPC 간 교차 참조 관계망 그래프 및 `world/` 설정집 ↔ `bot/` 로어북 정합성 추적.
+
+---
+
+## Orca / 다중 워크트리 연동 방식
+
+TOME은 프로젝트 경로를 하드코딩하지 않습니다. 전역 링크(`npm link` / `pnpm link --global`) 후 **어느 봇의 어느 Orca worktree에서든** 실행할 수 있습니다.
+
+```bash
+# 방법 1: 봇 worktree 내부에서 실행 (현재 디렉토리의 bot.yaml 자동 인식)
+cd /home/grantkim725/orca/workspaces/afterglow/arapaima
+tome check
+tome build
+tome studio
+
+# 방법 2: TOME 개발 중 외부 봇 worktree를 지정해 실시간 테스트
+tome studio --target /home/grantkim725/orca/workspaces/afterglow/arapaima
+```
+
+---
+
+## 로드맵
+
+- [ ] **M1 — 규격 확정 & Core + CLI**: `bot.yaml` / Frontmatter 스키마, 레거시 주석 어댑터(`afterglow` 호환), 린터, 토큰 예산, V3 `.json` + `.charx` 컴파일러
+- [ ] **M2 — Local Web Studio MVP**: 파일 워처(SSE/WS), Health & Build 대시보드, Live Lab(키워드 발동 시뮬레이터 + HUD/CSS 핫리로드 프리뷰)
+- [ ] **M3 — 군상극 워크플로우 & 확장**: Roster 매트릭스·관계망 그래프, `world/`↔`bot/` 정합성 뷰, `.risum` 모듈 빌드, `tome init` 스캐폴딩, Orca 워크트리 전환기
