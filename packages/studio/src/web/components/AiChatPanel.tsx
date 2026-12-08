@@ -9,6 +9,7 @@ import type {
 } from '../../server/types.js';
 import { useI18n } from '../i18n.js';
 import { DiffHighlightView } from './DiffHighlightView.js';
+import { IconCopy, IconInfo, IconKey, IconSliders } from './Icons.js';
 
 interface ThreadMessage {
   id: number;
@@ -250,11 +251,17 @@ export function AiChatPanel({
             aria-pressed={showPromptEditor}
             onClick={() => setShowPromptEditor((v) => !v)}
           >
-            {t('aiSystemPromptToggle')}: {showPromptEditor ? 'ON' : 'OFF'}
-            {customSystemPrompt.trim() || postHistoryPrompt.trim() ? ' ●' : ''}
+            <IconSliders size={12} />
+            <span>
+              {t('aiSystemPromptToggle')}: {showPromptEditor ? 'ON' : 'OFF'}
+            </span>
+            {(customSystemPrompt.trim() || postHistoryPrompt.trim()) && (
+              <span className="toggle-dot" />
+            )}
           </button>
           <button type="button" className="btn btn-sm" onClick={onOpenSettings}>
-            {t('aiApiBtn')}
+            <IconKey size={12} />
+            <span>{t('aiApiBtn')}</span>
           </button>
           {thread.length > 0 && (
             <button type="button" className="btn btn-sm" onClick={() => setThread([])}>
@@ -317,7 +324,8 @@ export function AiChatPanel({
                 setCustomSystemPrompt(aiConfig?.defaultFullSystemPromptTemplate ?? '');
               }}
             >
-              {t('aiLoadFullDefaultPromptBtn')}
+              <IconCopy size={12} />
+              <span>{t('aiLoadFullDefaultPromptBtn')}</span>
             </button>
             <button
               type="button"
@@ -356,8 +364,18 @@ export function AiChatPanel({
           </div>
 
           {systemPromptMode === 'full-raw' && (
-            <div style={{ fontSize: 11, color: '#bae6fd', marginBottom: 5 }}>
-              💡 {t('aiFullRawHint')}
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 6,
+                fontSize: 11,
+                color: 'var(--info)',
+                marginBottom: 5,
+              }}
+            >
+              <IconInfo size={13} />
+              <span>{t('aiFullRawHint')}</span>
             </div>
           )}
 

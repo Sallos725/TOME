@@ -10,6 +10,18 @@ import type {
 } from '../../server/ai-config.js';
 import type { DetectedAgentCli } from '../../server/ai-provider.js';
 import { useI18n } from '../i18n.js';
+import {
+  IconAlert,
+  IconCheck,
+  IconCopy,
+  IconInfo,
+  IconKey,
+  IconLock,
+  IconPlug,
+  IconPuzzle,
+  IconSliders,
+  IconUpload,
+} from './Icons.js';
 
 interface AiSettingsModalProps {
   inline?: boolean;
@@ -295,7 +307,10 @@ export function AiSettingsModal({ inline = false, onClose, onUpdated, onToast }:
       style={inline ? undefined : { maxWidth: 640, maxHeight: '88vh', overflowY: 'auto' }}
     >
       <div className="card-header">
-        <h3 className="card-title">🔑 {t('aiSettingsTitle')}</h3>
+        <h3 className="card-title">
+          <IconKey size={15} style={{ color: 'var(--accent)' }} />
+          <span>{t('aiSettingsTitle')}</span>
+        </h3>
         {!inline && (
           <button type="button" className="btn btn-sm" onClick={onClose}>
             ✕
@@ -305,18 +320,21 @@ export function AiSettingsModal({ inline = false, onClose, onUpdated, onToast }:
 
         <div
           style={{
-            padding: '8px 10px',
+            padding: '9px 12px',
             marginBottom: 12,
-            borderRadius: 6,
-            background: 'rgba(56, 189, 248, 0.12)',
-            border: '1px solid rgba(56, 189, 248, 0.35)',
+            borderRadius: 8,
+            background: 'var(--badge-info-bg)',
+            border: '1px solid rgba(137, 220, 235, 0.28)',
             fontSize: 12,
-            color: '#bae6fd',
+            color: 'var(--info)',
           }}
         >
-          🔒 {t('aiSettingsSecurityNote')}
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            <IconLock size={13} />
+            <span>{t('aiSettingsSecurityNote')}</span>
+          </div>
           {loaded && (
-            <div className="mono" style={{ marginTop: 3, opacity: 0.85 }}>
+            <div className="mono" style={{ marginTop: 4, opacity: 0.85, color: 'var(--text)' }}>
               {loaded.configPath}
             </div>
           )}
@@ -496,7 +514,8 @@ export function AiSettingsModal({ inline = false, onClose, onUpdated, onToast }:
                     className="btn btn-sm"
                     onClick={() => fileInputRef.current?.click()}
                   >
-                    {t('aiVertexSaUploadBtn')}
+                    <IconUpload size={12} />
+                    <span>{t('aiVertexSaUploadBtn')}</span>
                   </button>
                   {vertexSaFileName && (
                     <span className="badge badge-ok">{vertexSaFileName}</span>
@@ -632,8 +651,11 @@ export function AiSettingsModal({ inline = false, onClose, onUpdated, onToast }:
                 background: 'rgba(148,163,184,0.08)',
               }}
             >
-              <div>🔌 {t('aiCliMcpHint')}</div>
-              <code className="mono" style={{ display: 'block', marginTop: 3, color: '#bae6fd' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                <IconPlug size={13} style={{ color: 'var(--accent)' }} />
+                <span>{t('aiCliMcpHint')}</span>
+              </div>
+              <code className="mono" style={{ display: 'block', marginTop: 4, color: 'var(--info)' }}>
                 agy mcp add tome -- tome mcp --target &lt;bot-dir&gt;
               </code>
             </div>
@@ -734,14 +756,27 @@ export function AiSettingsModal({ inline = false, onClose, onUpdated, onToast }:
               marginBottom: 6,
             }}
           >
-            <strong style={{ fontSize: 12.5 }}>🧩 {t('aiCustomBodySection')}</strong>
+            <strong style={{ fontSize: 12.5, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+              <IconPuzzle size={14} style={{ color: 'var(--accent)' }} />
+              <span>{t('aiCustomBodySection')}</span>
+            </strong>
             <div style={{ display: 'flex', gap: 5, alignItems: 'center' }}>
               {!customBodyValidation.empty && (
                 <span
                   className={`badge ${customBodyValidation.ok ? 'badge-ok' : 'badge-err'}`}
                   title={customBodyValidation.error}
                 >
-                  {customBodyValidation.ok ? `✓ ${t('aiCustomBodyValid')}` : `⚠ ${t('aiCustomBodyInvalid')}`}
+                  {customBodyValidation.ok ? (
+                    <>
+                      <IconCheck size={11} />
+                      <span>{t('aiCustomBodyValid')}</span>
+                    </>
+                  ) : (
+                    <>
+                      <IconAlert size={11} />
+                      <span>{t('aiCustomBodyInvalid')}</span>
+                    </>
+                  )}
                 </span>
               )}
               {customBodyJson.trim() && (
@@ -804,8 +839,18 @@ export function AiSettingsModal({ inline = false, onClose, onUpdated, onToast }:
             onChange={(e) => setCustomBodyJson(e.target.value)}
           />
           {!customBodyValidation.ok && (
-            <div style={{ fontSize: 11.5, color: 'var(--danger)', marginTop: 4 }}>
-              ⚠ {customBodyValidation.error}
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 5,
+                fontSize: 11.5,
+                color: 'var(--danger)',
+                marginTop: 4,
+              }}
+            >
+              <IconAlert size={12} />
+              <span>{customBodyValidation.error}</span>
             </div>
           )}
         </div>
@@ -831,7 +876,10 @@ export function AiSettingsModal({ inline = false, onClose, onUpdated, onToast }:
               flexWrap: 'wrap',
             }}
           >
-            <strong style={{ fontSize: 12.5 }}>🎛️ {t('aiSystemPromptSection')}</strong>
+            <strong style={{ fontSize: 12.5, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+              <IconSliders size={14} style={{ color: 'var(--accent)' }} />
+              <span>{t('aiSystemPromptSection')}</span>
+            </strong>
             <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
               {systemPromptMode !== 'full-raw' && (
                 <button
@@ -851,7 +899,8 @@ export function AiSettingsModal({ inline = false, onClose, onUpdated, onToast }:
                   setCustomSystemPrompt(loaded?.defaultFullSystemPromptTemplate ?? '');
                 }}
               >
-                {t('aiLoadFullDefaultPromptBtn')}
+                <IconCopy size={12} />
+                <span>{t('aiLoadFullDefaultPromptBtn')}</span>
               </button>
               {(customSystemPrompt || postHistoryPrompt) && (
                 <button
@@ -885,8 +934,18 @@ export function AiSettingsModal({ inline = false, onClose, onUpdated, onToast }:
           </div>
 
           {systemPromptMode === 'full-raw' && (
-            <div style={{ fontSize: 11.5, color: '#bae6fd', marginBottom: 6 }}>
-              💡 {t('aiFullRawHint')}
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 6,
+                fontSize: 11.5,
+                color: 'var(--info)',
+                marginBottom: 6,
+              }}
+            >
+              <IconInfo size={13} />
+              <span>{t('aiFullRawHint')}</span>
             </div>
           )}
 

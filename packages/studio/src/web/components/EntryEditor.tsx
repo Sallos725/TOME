@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { EntryIR, Provenance, SourceMapSegment, ToggleDef } from '@tome/core';
 import { useI18n } from '../i18n.js';
+import { IconLock } from './Icons.js';
 
 interface EntryEditorProps {
   entry: EntryIR;
@@ -298,7 +299,10 @@ export function EntryEditor({ entry, toggles, onSaved, onDeleted }: EntryEditorP
                   <label className="field-label">
                     <span>{t('fieldTitle')}</span>
                     {isForced(entry, 'title') && (
-                      <span className="badge badge-warn">🔒 {t('forcedByRule')}</span>
+                      <span className="badge badge-warn">
+                        <IconLock size={11} />
+                        <span>{t('forcedByRule')}</span>
+                      </span>
                     )}
                   </label>
                   <input
@@ -314,7 +318,10 @@ export function EntryEditor({ entry, toggles, onSaved, onDeleted }: EntryEditorP
                   <label className="field-label">
                     <span>{t('fieldOrder')}</span>
                     {isForced(entry, 'order') && (
-                      <span className="badge badge-warn">🔒 {t('forcedByRule')}</span>
+                      <span className="badge badge-warn">
+                        <IconLock size={11} />
+                        <span>{t('forcedByRule')}</span>
+                      </span>
                     )}
                   </label>
                   <input
@@ -330,7 +337,10 @@ export function EntryEditor({ entry, toggles, onSaved, onDeleted }: EntryEditorP
                   <label className="field-label">
                     <span>{t('fieldToggle')}</span>
                     {isForced(entry, 'toggle') && (
-                      <span className="badge badge-warn">🔒 {t('forcedByRule')}</span>
+                      <span className="badge badge-warn">
+                        <IconLock size={11} />
+                        <span>{t('forcedByRule')}</span>
+                      </span>
                     )}
                   </label>
                   <select
@@ -356,7 +366,7 @@ export function EntryEditor({ entry, toggles, onSaved, onDeleted }: EntryEditorP
                 <label className="field-label">
                   <span>{t('fieldKeys')}</span>
                   {isForced(entry, 'keys') && (
-                    <span className="badge badge-warn">🔒 {t('forcedByRule')}</span>
+                    <span className="badge badge-warn"><IconLock size={11} /><span>{t('forcedByRule')}</span></span>
                   )}
                 </label>
                 <input

@@ -5,6 +5,7 @@ import type {
   GitStatusResponse,
 } from '../../server/types.js';
 import { useI18n } from '../i18n.js';
+import { IconGitBranch } from './Icons.js';
 import { DiffHighlightView } from './DiffHighlightView.js';
 
 interface GitPanelProps {
@@ -97,7 +98,8 @@ export function GitPanel({ revision, onToast }: GitPanelProps) {
     return (
       <div className="card-box">
         <h2 className="card-title" style={{ marginBottom: 8 }}>
-          🌿 {t('gitTitle')}
+          <IconGitBranch size={16} style={{ color: 'var(--accent)' }} />
+          <span>{t('gitTitle')}</span>
         </h2>
         <div style={{ color: 'var(--text-muted)' }}>{t('gitNotRepo')}</div>
       </div>
@@ -111,7 +113,10 @@ export function GitPanel({ revision, onToast }: GitPanelProps) {
     <div>
       <div className="card-header">
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <h2 className="card-title">🌿 {t('gitTitle')}</h2>
+          <h2 className="card-title">
+            <IconGitBranch size={16} style={{ color: 'var(--accent)' }} />
+            <span>{t('gitTitle')}</span>
+          </h2>
           {status?.branch && <span className="badge badge-info badge-mono">{status.branch}</span>}
         </div>
         <div style={{ display: 'flex', gap: 6 }}>

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import type { GitWorktreeInfo } from '../../server/git-service.js';
 import type { WorkspaceListItem } from '../../server/types.js';
 import { useI18n } from '../i18n.js';
+import { IconFolderOpen, IconGitBranch, IconSparkles } from './Icons.js';
 
 interface WorkspaceSwitcherModalProps {
   onClose: () => void;
@@ -134,7 +135,10 @@ export function WorkspaceSwitcherModal({
     <div className="modal-backdrop" role="dialog" aria-modal="true">
       <div className="modal-card" style={{ maxWidth: 680 }}>
         <div className="card-header">
-          <h3 className="card-title">📂 {t('wsModalTitle')}</h3>
+          <h3 className="card-title">
+            <IconFolderOpen size={16} style={{ color: 'var(--accent)' }} />
+            <span>{t('wsModalTitle')}</span>
+          </h3>
           <button type="button" className="btn btn-sm" onClick={onClose}>
             ✕
           </button>
@@ -151,8 +155,18 @@ export function WorkspaceSwitcherModal({
               border: '1px solid var(--border)',
             }}
           >
-            <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 6 }}>
-              🌳 Git Worktrees ({worktrees.length})
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 6,
+                fontSize: 12,
+                fontWeight: 700,
+                marginBottom: 6,
+              }}
+            >
+              <IconGitBranch size={13} style={{ color: 'var(--info)' }} />
+              <span>Git Worktrees ({worktrees.length})</span>
             </div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
               {worktrees.map((wt) => (
@@ -280,8 +294,9 @@ export function WorkspaceSwitcherModal({
           className="card-box"
           style={{ padding: 12, marginBottom: 0 }}
         >
-          <div className="field-label" style={{ marginBottom: 8 }}>
-            ✨ {t('wsInitTitle')}
+          <div className="field-label" style={{ marginBottom: 8, justifyContent: 'flex-start' }}>
+            <IconSparkles size={13} style={{ color: 'var(--accent)' }} />
+            <span>{t('wsInitTitle')}</span>
           </div>
           <div className="field-group" style={{ marginBottom: 8 }}>
             <input

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { DocsSyncReport } from '@tome/core';
 import type { StudioWorkspaceState } from '../../server/types.js';
 import { useI18n } from '../i18n.js';
-import { IconGlobe, IconTable } from './Icons.js';
+import { IconAlert, IconGlobe, IconTable } from './Icons.js';
 
 interface DocsSyncMatrixProps {
   state: StudioWorkspaceState;
@@ -148,14 +148,20 @@ export function DocsSyncMatrix({
                 }}
               >
                 {report.unusedToggles.length > 0 && (
-                  <div>
-                    <strong style={{ color: 'var(--warn)' }}>⚠ {t('docsSyncUnusedToggles')}:</strong>{' '}
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                    <strong style={{ color: 'var(--warn)', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                      <IconAlert size={13} />
+                      <span>{t('docsSyncUnusedToggles')}:</span>
+                    </strong>{' '}
                     <span className="mono">{report.unusedToggles.join(', ')}</span>
                   </div>
                 )}
                 {report.unusedAssets.length > 0 && (
-                  <div>
-                    <strong style={{ color: 'var(--warn)' }}>⚠ {t('docsSyncUnusedAssets')}:</strong>{' '}
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                    <strong style={{ color: 'var(--warn)', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                      <IconAlert size={13} />
+                      <span>{t('docsSyncUnusedAssets')}:</span>
+                    </strong>{' '}
                     <span className="mono">{report.unusedAssets.join(', ')}</span>
                   </div>
                 )}
@@ -283,7 +289,8 @@ export function DocsSyncMatrix({
                           <span className="badge badge-ok">OK</span>
                         ) : (
                           <span className="badge badge-warn" title={row.warnings.join('; ')}>
-                            ⚠ {row.warnings[0]}
+                            <IconAlert size={11} />
+                            <span>{row.warnings[0]}</span>
                           </span>
                         )}
                       </td>

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { parse, stringify } from 'yaml';
 import { useI18n } from '../i18n.js';
+import { IconZap } from './Icons.js';
 
 interface EditableScript {
   comment: string;
@@ -154,8 +155,9 @@ export function RegexFileEditor({ filePath, revision, onSaved }: RegexFileEditor
     <div>
       <div className="card-header">
         <div>
-          <h2 className="card-title" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <span>⚡ {t('itemRegex')}</span>
+          <h2 className="card-title">
+            <IconZap size={16} style={{ color: 'var(--accent)' }} />
+            <span>{t('itemRegex')}</span>
             {isDirty && <span className="badge badge-warn">● {t('unsaved')}</span>}
           </h2>
           <div className="mono" style={{ color: 'var(--text-muted)', marginTop: 2 }}>

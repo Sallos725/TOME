@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState } from 'react';
 import type { BotIR } from '@tome/core';
 import { useI18n } from '../i18n.js';
+import { IconNetwork } from './Icons.js';
 
 interface RosterBoardProps {
   ir: BotIR;
@@ -166,7 +167,10 @@ export function RosterBoard({ ir, onSelectEntry }: RosterBoardProps) {
   return (
     <div>
       <div className="card-header">
-        <h2 className="card-title">🕸️ {t('rosterTitle')}</h2>
+        <h2 className="card-title">
+          <IconNetwork size={16} style={{ color: 'var(--accent)' }} />
+          <span>{t('rosterTitle')}</span>
+        </h2>
         <input
           type="text"
           className="input"

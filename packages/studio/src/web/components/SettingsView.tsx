@@ -285,8 +285,8 @@ export function SettingsView({
                 <div style={{ display: 'flex', gap: 6 }}>
                   {(
                     [
-                      ['ko', '🇰🇷 한국어'],
-                      ['en', '🇺🇸 English'],
+                      ['ko', '한국어 (KO)'],
+                      ['en', 'English (EN)'],
                     ] as Array<[Locale, string]>
                   ).map(([loc, label]) => (
                     <button
