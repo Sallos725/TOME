@@ -221,7 +221,9 @@ export function AiChatPanel({
         <div style={{ minWidth: 0, fontSize: 11.5 }}>
           {aiConfig ? (
             <span className="mono">
-              {aiConfig.provider} · {aiConfig.model}{' '}
+              {aiConfig.provider === 'local-cli'
+                ? `CLI: ${aiConfig.cliCommand || aiConfig.cliPreset}${aiConfig.model ? ` (${aiConfig.model})` : ''}`
+                : `${aiConfig.provider} · ${aiConfig.model}`}{' '}
               <span className={`badge ${aiConfig.hasCredentials ? 'badge-ok' : 'badge-warn'}`}>
                 {aiConfig.hasCredentials ? t('aiConnectedBadge') : t('aiKeyMissing')}
               </span>

@@ -3,9 +3,12 @@ import type {
   AiProviderKind,
   AiPublicConfig,
   CustomEndpointFormat,
+  LocalCliMode,
+  LocalCliPreset,
   SystemPromptMode,
   VertexAuthMode,
 } from '../../server/ai-config.js';
+import type { DetectedAgentCli } from '../../server/ai-provider.js';
 import { useI18n } from '../i18n.js';
 
 interface AiSettingsModalProps {
@@ -34,6 +37,10 @@ const PROVIDER_DEFAULTS: Record<AiProviderKind, { baseUrl: string; model: string
   'custom-endpoint': {
     baseUrl: 'https://your-endpoint.example.com/v1/chat/completions',
     model: 'gpt-4o',
+  },
+  'local-cli': {
+    baseUrl: '',
+    model: '',
   },
 };
 
@@ -78,6 +85,14 @@ export function AiSettingsModal({ onClose, onUpdated, onToast }: AiSettingsModal
   const [systemPromptMode, setSystemPromptMode] = useState<SystemPromptMode>('append');
   const [includeEditProtocol, setIncludeEditProtocol] = useState(true);
 
+  // Local Agent CLI fields
+  const [cliPreset, setCliPreset] = useState<LocalCliPreset>('agy');
+  const [cliCommand, setCliCommand] = useState('agy');
+  const [cliArgs, setCliArgs] = useState('');
+  const [cliMode, setCliMode] = useState<LocalCliMode>('propose-only');
+  const [cliTimeoutSec, setCliTimeoutSec] = useState('180');
+  const [detectedClis, setDetectedClis] = useState<DetectedAgentCli[]>([]);
+
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<{ ok: boolean; text: string } | null>(null);
@@ -96,14 +111,26 @@ export function AiSettingsModal({ onClose, onUpdated, onToast }: AiSettingsModal
     setCustomSystemPrompt(cfg.customSystemPrompt);
     setSystemPromptMode(cfg.systemPromptMode);
     setIncludeEditProtocol(cfg.includeEditProtocol);
+    setCliPreset(cfg.cliPreset);
+    setCliCommand(cfg.cliCommand);
+    setCliArgs(cfg.cliArgs);
+    setCliMode(cfg.cliMode);
+    setCliTimeoutSec(String(cfg.cliTimeoutSec));
   };
 
   useEffect(() => {
     void (async () => {
-      const resp = await fetch('/api/ai/config', { cache: 'no-store' });
-      if (resp.ok) {
-        const cfg = (await resp.json()) as AiPublicConfig;
+      const [cfgResp, cliResp] = await Promise.all([
+        fetch('/api/ai/config', { cache: 'no-store' }),
+        fetch('/api/ai/cli-detect', { cache: 'no-store' }),
+      ]);
+      if (cfgResp.ok) {
+        const cfg = (await cfgResp.json()) as AiPublicConfig;
         applyPublicConfig(cfg);
+      }
+      if (cliResp.ok) {
+        const data = (await cliResp.json()) as { clis?: DetectedAgentCli[] };
+        if (Array.isArray(data.clis)) setDetectedClis(data.clis);
       }
     })();
   }, []);
@@ -178,6 +205,11 @@ export function AiSettingsModal({ onClose, onUpdated, onToast }: AiSettingsModal
           vertexAuthMode,
           vertexServiceAccountJson: vertexSaJson.trim() || undefined,
           clearVertexServiceAccount: opts.clearVertexServiceAccount,
+          cliPreset,
+          cliCommand: cliCommand.trim(),
+          cliArgs,
+          cliMode,
+          cliTimeoutSec: Number(cliTimeoutSec) || 180,
         }),
       });
       const data = (await resp.json()) as { ok: boolean; config?: AiPublicConfig; error?: string };
@@ -232,7 +264,7 @@ export function AiSettingsModal({ onClose, onUpdated, onToast }: AiSettingsModal
   };
 
   const showApiKeyInput =
-    provider !== 'vertex-ai' || vertexAuthMode === 'api-key';
+    provider !== 'local-cli' && (provider !== 'vertex-ai' || vertexAuthMode === 'api-key');
 
   const customBodyValidation = (() => {
     const trimmed = customBodyJson.trim();
@@ -298,6 +330,7 @@ export function AiSettingsModal({ onClose, onUpdated, onToast }: AiSettingsModal
               <option value="gemini">Google Gemini (AI Studio)</option>
               <option value="vertex-ai">Google Cloud Vertex AI (Gemini / Claude)</option>
               <option value="custom-endpoint">Custom Endpoint (임의 전체 URL / 프록시)</option>
+              <option value="local-cli">Local Agent CLI (agy / claude / codex / gemini · API 키 불필요)</option>
             </select>
           </div>
 
@@ -497,8 +530,113 @@ export function AiSettingsModal({ onClose, onUpdated, onToast }: AiSettingsModal
           </div>
         )}
 
+        {/* Local Agent CLI specific options */}
+        {provider === 'local-cli' && (
+          <div
+            style={{
+              padding: 10,
+              marginBottom: 10,
+              borderRadius: 6,
+              border: '1px solid var(--border)',
+              background: 'var(--bg)',
+            }}
+          >
+            <div className="field-group" style={{ marginBottom: 8 }}>
+              <label className="field-label">{t('aiCliPresetLabel')}</label>
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                {(['agy', 'claude', 'codex', 'gemini', 'custom'] as LocalCliPreset[]).map((p) => {
+                  const info = detectedClis.find((c) => c.preset === p);
+                  const active = cliPreset === p;
+                  return (
+                    <button
+                      key={p}
+                      type="button"
+                      className={`btn btn-sm${active ? ' btn-primary' : ''}`}
+                      onClick={() => {
+                        setCliPreset(p);
+                        if (p !== 'custom') setCliCommand(p);
+                      }}
+                    >
+                      {p}
+                      {info && (
+                        <span
+                          className={`badge ${info.installed ? 'badge-ok' : 'badge-warn'}`}
+                          style={{ marginLeft: 4, fontSize: 10 }}
+                        >
+                          {info.installed ? `✓ ${t('aiCliDetected')}` : t('aiCliNotDetected')}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="form-grid" style={{ marginBottom: 8 }}>
+              <div className="field-group">
+                <label className="field-label">{t('aiCliCommandLabel')}</label>
+                <input
+                  type="text"
+                  className="input mono"
+                  value={cliCommand}
+                  onChange={(e) => setCliCommand(e.target.value)}
+                />
+              </div>
+              <div className="field-group">
+                <label className="field-label">{t('aiCliTimeoutLabel')}</label>
+                <input
+                  type="number"
+                  min="10"
+                  max="600"
+                  className="input mono"
+                  value={cliTimeoutSec}
+                  onChange={(e) => setCliTimeoutSec(e.target.value)}
+                />
+              </div>
+            </div>
+
+            <div className="field-group" style={{ marginBottom: 8 }}>
+              <label className="field-label">{t('aiCliModeLabel')}</label>
+              <select
+                className="select"
+                value={cliMode}
+                onChange={(e) => setCliMode(e.target.value as LocalCliMode)}
+              >
+                <option value="propose-only">{t('aiCliModePropose')}</option>
+                <option value="direct-edit">{t('aiCliModeDirect')}</option>
+              </select>
+            </div>
+
+            <div className="field-group" style={{ marginBottom: 8 }}>
+              <label className="field-label">{t('aiCliArgsLabel')}</label>
+              <input
+                type="text"
+                className="input mono"
+                placeholder="--effort high"
+                value={cliArgs}
+                onChange={(e) => setCliArgs(e.target.value)}
+              />
+            </div>
+
+            <div
+              style={{
+                fontSize: 11.5,
+                color: 'var(--text-muted)',
+                padding: '6px 8px',
+                borderRadius: 5,
+                background: 'rgba(148,163,184,0.08)',
+              }}
+            >
+              <div>🔌 {t('aiCliMcpHint')}</div>
+              <code className="mono" style={{ display: 'block', marginTop: 3, color: '#bae6fd' }}>
+                agy mcp add tome -- tome mcp --target &lt;bot-dir&gt;
+              </code>
+            </div>
+          </div>
+        )}
+
         {/* Standard Base URL for openai-compatible / anthropic / gemini */}
-        {provider !== 'custom-endpoint' && provider !== 'vertex-ai' && (
+        {provider !== 'custom-endpoint' && provider !== 'vertex-ai' && provider !== 'local-cli' && (
           <div className="field-group" style={{ marginBottom: 10 }}>
             <label className="field-label">{t('aiBaseUrlLabel')}</label>
             <input
@@ -511,11 +649,19 @@ export function AiSettingsModal({ onClose, onUpdated, onToast }: AiSettingsModal
         )}
 
         <div className="field-group" style={{ marginBottom: 10 }}>
-          <label className="field-label">{t('aiModelLabel')}</label>
+          <label className="field-label">
+            {provider === 'local-cli' ? t('aiCliModelOptionalLabel') : t('aiModelLabel')}
+          </label>
           <input
             type="text"
             className="input mono"
-            placeholder={provider === 'vertex-ai' ? 'gemini-2.5-pro 또는 claude-sonnet-4@20250514' : ''}
+            placeholder={
+              provider === 'vertex-ai'
+                ? 'gemini-2.5-pro 또는 claude-sonnet-4@20250514'
+                : provider === 'local-cli'
+                  ? '비워두면 선택한 CLI 기본 모델 사용'
+                  : ''
+            }
             value={model}
             onChange={(e) => setModel(e.target.value)}
           />
@@ -562,7 +708,8 @@ export function AiSettingsModal({ onClose, onUpdated, onToast }: AiSettingsModal
           </div>
         )}
 
-        {/* Custom JSON Body (All Providers · Deep-Merge) */}
+        {/* Custom JSON Body (HTTP API Providers · Deep-Merge) */}
+        {provider !== 'local-cli' && (
         <div
           style={{
             padding: 10,
@@ -657,6 +804,7 @@ export function AiSettingsModal({ onClose, onUpdated, onToast }: AiSettingsModal
             </div>
           )}
         </div>
+        )}
 
         {/* Default System Prompt Configuration */}
         <div

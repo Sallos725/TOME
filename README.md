@@ -90,6 +90,9 @@ docker run --rm -p 4173:4173 \
   -v /path/to/bot-repo:/workspace \
   -v ~/.tome:/home/node/.tome \
   ghcr.io/sallos725/tome:latest
+
+# 방법 4: agy / Claude Code / Codex에 MCP 서버로 등록
+agy mcp add tome -- tome mcp --target /path/to/bot-repo
 ```
 
 ---
