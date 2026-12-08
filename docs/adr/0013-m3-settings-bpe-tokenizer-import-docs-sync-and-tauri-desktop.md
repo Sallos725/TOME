@@ -29,7 +29,7 @@ M1·M1.5·M2를 통해 TOME은 Docs-as-Code 컴파일러·`.charx`/`.module.char
    - `git-service.ts`에 `listGitWorktrees(targetDir)`(`git worktree list --porcelain`)를 추가해 `WorkspaceSwitcherModal`에서 같은 레포의 Orca 워크트리를 1클릭 전환한다.
 5. **Tauri v2 데스크톱 앱 (`apps/desktop/`) + `.github/workflows/desktop.yml`**:
    - Tauri v2 Rust 셸이 앱 번들 리소스의 TOME Studio(`node` 사이드카 + 번들된 `@tome/cli`/`@tome/studio` dist)를 `127.0.0.1`의 사용 가능한 랜덤 포트로 기동하고, 준비 완료 시 네이티브 WebView를 해당 URL로 이동한다. 종료 시 자식 서버를 정리한다.
-   - `.github/workflows/desktop.yml`에서 `windows-latest`(NSIS `.exe`)와 `macos-latest`(`aarch64` / `x86_64` `.dmg`)만 빌드해 GitHub Actions 아티팩트 및 릴리스 자산으로 생성한다.
+   - `.github/workflows/desktop.yml`에서 `windows-latest`(NSIS `.exe`)와 `macos-latest`(Apple Silicon `aarch64` `.dmg`)만 빌드해 GitHub Actions 아티팩트 및 릴리스 자산으로 생성한다(Intel macOS `x86_64`는 레거시로 제외).
 
 ## Consequences
 

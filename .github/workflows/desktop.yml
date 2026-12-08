@@ -29,12 +29,6 @@ jobs:
             node_arch: arm64
             bundle_glob: "apps/desktop/src-tauri/target/aarch64-apple-darwin/release/bundle/dmg/*.dmg"
             artifact_name: "tome-studio-macos-arm64-dmg"
-          - label: "macOS Intel (.dmg)"
-            os: macos-latest
-            target: x86_64-apple-darwin
-            node_arch: x64
-            bundle_glob: "apps/desktop/src-tauri/target/x86_64-apple-darwin/release/bundle/dmg/*.dmg"
-            artifact_name: "tome-studio-macos-x64-dmg"
 
     steps:
       - name: Checkout repository
@@ -69,6 +63,9 @@ jobs:
 
       - name: Bundle TOME desktop sidecar
         run: node scripts/bundle-desktop-sidecar.mjs --target-triple ${{ matrix.target }}
+
+      - name: Smoke-test bundled desktop sidecar
+        run: node scripts/smoke-test-desktop-sidecar.mjs --target-triple ${{ matrix.target }}
 
       - name: Generate platform icons from icon.png
         run: npx --yes @tauri-apps/cli@2 icon src-tauri/icons/icon.png

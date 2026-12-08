@@ -170,7 +170,11 @@ export async function runCli(argv: string[], io?: Partial<CliIo>): Promise<numbe
             `Usage: tome init [dir] [--kind card|module] [--name <name>] [--id <id>]`,
           );
         }
-        const destDir = path.resolve(cwd, parsed.positionals[0] ?? '.');
+        const destDir = parsed.positionals[0]
+          ? path.resolve(cwd, parsed.positionals[0])
+          : typeof parsed.flags['--target'] === 'string'
+            ? path.resolve(cwd, parsed.flags['--target'])
+            : cwd;
         const force = Boolean(parsed.flags['--force']);
         if (!force && existsSync(path.join(destDir, 'bot.yaml'))) {
           throw new OperationalError(

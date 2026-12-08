@@ -1,0 +1,118 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="bgGrad" x1="160" y1="64" x2="864" y2="960" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#30324a" />
+      <stop offset="48%" stop-color="#1e1e2e" />
+      <stop offset="100%" stop-color="#11111b" />
+    </linearGradient>
+
+    <radialGradient id="topGlow" cx="38%" cy="18%" r="65%">
+      <stop offset="0%" stop-color="#cba6f7" stop-opacity="0.30" />
+      <stop offset="50%" stop-color="#89b4fa" stop-opacity="0.10" />
+      <stop offset="100%" stop-color="#11111b" stop-opacity="0" />
+    </radialGradient>
+
+    <linearGradient id="rimGrad" x1="100" y1="64" x2="924" y2="960" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#cba6f7" stop-opacity="0.72" />
+      <stop offset="45%" stop-color="#89b4fa" stop-opacity="0.32" />
+      <stop offset="100%" stop-color="#cdd6f4" stop-opacity="0.12" />
+    </linearGradient>
+
+    <linearGradient id="accentGrad" x1="256" y1="210" x2="768" y2="820" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#f5c2e7" />
+      <stop offset="35%" stop-color="#cba6f7" />
+      <stop offset="72%" stop-color="#b4befe" />
+      <stop offset="100%" stop-color="#89b4fa" />
+    </linearGradient>
+
+    <linearGradient id="pageLeft" x1="220" y1="270" x2="508" y2="750" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#3c3e5a" />
+      <stop offset="100%" stop-color="#24253a" />
+    </linearGradient>
+
+    <linearGradient id="pageRight" x1="516" y1="270" x2="800" y2="750" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#33354f" />
+      <stop offset="100%" stop-color="#1d1e31" />
+    </linearGradient>
+
+    <linearGradient id="ribbonGrad" x1="512" y1="240" x2="512" y2="830" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#f5c2e7" />
+      <stop offset="35%" stop-color="#cba6f7" />
+      <stop offset="75%" stop-color="#89b4fa" />
+      <stop offset="100%" stop-color="#89dceb" />
+    </linearGradient>
+
+    <filter id="emblemShadow" x="-15%" y="-15%" width="130%" height="135%">
+      <feDropShadow dx="0" dy="20" stdDeviation="22" flood-color="#080810" flood-opacity="0.72" />
+    </filter>
+    <filter id="glowSoft" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="14" result="blur" />
+      <feMerge>
+        <feMergeNode in="blur" />
+        <feMergeNode in="SourceGraphic" />
+      </feMerge>
+    </filter>
+  </defs>
+
+  <!-- Outer Rounded App Squircle -->
+  <rect x="64" y="64" width="896" height="896" rx="212" fill="url(#bgGrad)" />
+  <rect x="64" y="64" width="896" height="896" rx="212" fill="url(#topGlow)" />
+  <rect x="70" y="70" width="884" height="884" rx="206" fill="none" stroke="url(#rimGrad)" stroke-width="6" />
+
+  <!-- Subtle Inner Hairline Ring -->
+  <rect x="112" y="112" width="800" height="800" rx="168" fill="none" stroke="#cdd6f4" stroke-opacity="0.06" stroke-width="2" />
+
+  <!-- Central Open Tome Emblem -->
+  <g filter="url(#emblemShadow)">
+    <!-- Hardcover Base -->
+    <path
+      d="M196 340 C196 308 222 284 254 288 L494 316 L530 316 L770 288 C802 284 828 308 828 340 L828 694 C828 724 804 748 774 750 L534 776 L490 776 L250 750 C220 748 196 724 196 694 Z"
+      fill="#141522"
+      stroke="url(#accentGrad)"
+      stroke-width="10"
+      stroke-opacity="0.6"
+    />
+
+    <!-- Left Open Page -->
+    <path
+      d="M234 312 C234 292 251 277 271 280 L478 308 C496 310 508 325 508 343 L508 730 C508 742 497 752 485 750 L268 722 C248 719 234 702 234 682 Z"
+      fill="url(#pageLeft)"
+      stroke="url(#accentGrad)"
+      stroke-width="8"
+    />
+
+    <!-- Right Open Page -->
+    <path
+      d="M790 312 C790 292 773 277 753 280 L546 308 C528 310 516 325 516 343 L516 730 C516 742 527 752 539 750 L756 722 C776 719 790 702 790 682 Z"
+      fill="url(#pageRight)"
+      stroke="url(#accentGrad)"
+      stroke-width="8"
+    />
+
+    <!-- Minimal Page Lines (Left) -->
+    <line x1="292" y1="402" x2="444" y2="418" stroke="#cdd6f4" stroke-opacity="0.55" stroke-width="18" stroke-linecap="round" />
+    <line x1="292" y1="468" x2="430" y2="482" stroke="#cdd6f4" stroke-opacity="0.28" stroke-width="15" stroke-linecap="round" />
+    <line x1="292" y1="532" x2="444" y2="548" stroke="#cdd6f4" stroke-opacity="0.28" stroke-width="15" stroke-linecap="round" />
+    <line x1="292" y1="596" x2="394" y2="606" stroke="#cba6f7" stroke-opacity="0.88" stroke-width="16" stroke-linecap="round" />
+
+    <!-- Minimal Page Lines (Right) -->
+    <line x1="732" y1="402" x2="580" y2="418" stroke="#cdd6f4" stroke-opacity="0.55" stroke-width="18" stroke-linecap="round" />
+    <line x1="732" y1="468" x2="594" y2="482" stroke="#cdd6f4" stroke-opacity="0.28" stroke-width="15" stroke-linecap="round" />
+    <line x1="732" y1="532" x2="580" y2="548" stroke="#cdd6f4" stroke-opacity="0.28" stroke-width="15" stroke-linecap="round" />
+    <line x1="732" y1="596" x2="630" y2="606" stroke="#89b4fa" stroke-opacity="0.88" stroke-width="16" stroke-linecap="round" />
+  </g>
+
+  <!-- Central Glowing Unified "T" Crest & Bookmark Spine -->
+  <g filter="url(#glowSoft)">
+    <path
+      d="M364 206 L660 206 C678 206 692 220 692 238 C692 256 678 270 660 270 L550 270 L550 812 C550 824 536 831 526 824 L512 810 L498 824 C488 831 474 824 474 812 L474 270 L364 270 C346 270 332 256 332 238 C332 220 346 206 364 206 Z"
+      fill="url(#ribbonGrad)"
+    />
+  </g>
+
+  <!-- Crisp Four-Point Spark Accent -->
+  <path
+    d="M806 168 C811 198 821 208 850 212 C821 216 811 226 806 256 C801 226 791 216 762 212 C791 208 801 198 806 168 Z"
+    fill="#f5c2e7"
+  />
+</svg>
