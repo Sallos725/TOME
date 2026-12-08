@@ -19,10 +19,11 @@
    - `append` 모드: 기본 TOME 제작 어시스턴트 지침 뒤에 사용자 커스텀 프롬프트를 추가한다.
    - `replace` 모드: 기본 페르소나 문구를 사용자 커스텀 프롬프트로 대체하되, `includeEditProtocol: true`이면 `<<<TOME_EDIT path="...">>>` 프로토콜을 자동 유지해 Diff 하이라이트 승인 게이트가 계속 동작하도록 한다.
    - AI 채팅 패널(`AiChatPanel`)에 접이식 **"시스템 프롬프트"** 편집 영역을 두어 대화 중에도 즉시 방향을 수정하거나 프리셋/기본값 복원을 할 수 있고, 이 변경은 `/api/ai/chat` 요청의 `customSystemPrompt` / `systemPromptMode` / `includeEditProtocol`로 즉시 반영된다.
-2. **`custom-endpoint` 프로바이더 추가**:
+2. **`custom-endpoint` 프로바이더 및 전 프로바이더 공용 `customBodyJson` 추가**:
    - `baseUrl`을 전체 엔드포인트 URL 그대로 호출한다(경로 강제 조합 없음).
    - 페이로드 포맷 `customEndpointFormat`: `'openai' | 'anthropic' | 'gemini'` 선택 지원.
    - `customHeaders: Record<string, string>` 지원 — `~/.tome/ai-config.json`(`0600`)에만 저장하고, 브라우저용 `AiPublicConfig`에는 헤더 키와 마스킹 힌트만 노출한다(시크릿 비노출).
+   - `customBodyJson: string`: 전 프로바이더(`openai-compatible`, `anthropic`, `gemini`, `vertex-ai`, `custom-endpoint`) 요청 페이로드에 재귀 Deep-Merge되는 선택적 JSON 객체(`{ ... }`)를 지원한다(`thinking`, `reasoning_effort`, `generationConfig.thinkingConfig`, `safetySettings` 등). `__proto__`/`constructor`/`prototype` 키는 병합 단계에서 차단한다.
 3. **`vertex-ai` 프로바이더 추가 (외부 SDK 의존성 0개)**:
    - **인증 모드 2종**:
      - `service-account` (기본): Google Cloud Service Account JSON 파일 업로드 또는 붙여넣기. `client_email`, `private_key`, `project_id`, `token_uri`를 파싱 검증해 `~/.tome/ai-config.json`(`0600`)에 로컬 격리 저장하며, `private_key`는 **절대** 클라이언트로 반환하지 않는다(`hasVertexServiceAccount`, `vertexClientEmail`, `vertexProjectId`만 노출). Node.js 내장 `node:crypto`(`RSA-SHA256`)로 OAuth2 JWT assertion을 서명해 `token_uri`에서 단기 Bearer `access_token`을 교환·메모리 캐시한다.

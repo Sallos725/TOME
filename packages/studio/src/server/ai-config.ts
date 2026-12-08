@@ -33,6 +33,7 @@ export interface AiStoredConfig {
   includeEditProtocol: boolean;
   customEndpointFormat: CustomEndpointFormat;
   customHeaders: Record<string, string>;
+  customBodyJson: string;
   vertexProjectId: string;
   vertexLocation: string;
   vertexAuthMode: VertexAuthMode;
@@ -52,6 +53,7 @@ export interface AiPublicConfig {
   includeEditProtocol: boolean;
   customEndpointFormat: CustomEndpointFormat;
   customHeaderKeys: string[];
+  customBodyJson: string;
   vertexProjectId: string;
   vertexLocation: string;
   vertexAuthMode: VertexAuthMode;
@@ -75,6 +77,8 @@ export interface AiConfigUpdateInput {
   /** Pass headers map to replace stored custom headers, or clearCustomHeaders: true */
   customHeaders?: Record<string, string>;
   clearCustomHeaders?: boolean;
+  /** Optional JSON object string deep-merged into provider request body */
+  customBodyJson?: string;
   vertexProjectId?: string;
   vertexLocation?: string;
   vertexAuthMode?: VertexAuthMode;
@@ -171,6 +175,23 @@ export function parseVertexServiceAccountJson(raw: string): VertexServiceAccount
   };
 }
 
+export function parseCustomBodyJson(raw: string): Record<string, unknown> {
+  const trimmed = raw.trim();
+  if (!trimmed) return {};
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(trimmed);
+  } catch (err) {
+    throw new Error(
+      `Invalid Custom JSON Body: ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error('Custom JSON Body must be a JSON object ({ ... })');
+  }
+  return parsed as Record<string, unknown>;
+}
+
 function sanitizeHeaders(raw: unknown): Record<string, string> {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
   const out: Record<string, string> = {};
@@ -242,6 +263,7 @@ export async function loadAiStoredConfig(): Promise<AiStoredConfig> {
         typeof parsed.includeEditProtocol === 'boolean' ? parsed.includeEditProtocol : true,
       customEndpointFormat: normalizeEndpointFormat(parsed.customEndpointFormat, 'openai'),
       customHeaders: sanitizeHeaders(parsed.customHeaders),
+      customBodyJson: typeof parsed.customBodyJson === 'string' ? parsed.customBodyJson : '',
       vertexProjectId:
         typeof parsed.vertexProjectId === 'string' && parsed.vertexProjectId.trim()
           ? parsed.vertexProjectId.trim()
@@ -265,6 +287,7 @@ export async function loadAiStoredConfig(): Promise<AiStoredConfig> {
       includeEditProtocol: true,
       customEndpointFormat: 'openai',
       customHeaders: {},
+      customBodyJson: '',
       vertexProjectId: '',
       vertexLocation: 'us-central1',
       vertexAuthMode: 'service-account',
@@ -298,6 +321,7 @@ export function toPublicAiConfig(cfg: AiStoredConfig): AiPublicConfig {
     includeEditProtocol: cfg.includeEditProtocol,
     customEndpointFormat: cfg.customEndpointFormat,
     customHeaderKeys: Object.keys(cfg.customHeaders),
+    customBodyJson: cfg.customBodyJson,
     vertexProjectId: cfg.vertexProjectId || cfg.vertexServiceAccount?.project_id || '',
     vertexLocation: cfg.vertexLocation || 'us-central1',
     vertexAuthMode: cfg.vertexAuthMode,
@@ -332,6 +356,18 @@ export async function saveAiConfig(input: AiConfigUpdateInput): Promise<AiPublic
     : input.customHeaders !== undefined
       ? sanitizeHeaders(input.customHeaders)
       : existing.customHeaders;
+
+  let nextCustomBodyJson = existing.customBodyJson;
+  if (input.customBodyJson !== undefined) {
+    const trimmed = input.customBodyJson.trim();
+    if (trimmed) {
+      // Validate valid JSON object before persisting
+      parseCustomBodyJson(trimmed);
+      nextCustomBodyJson = trimmed;
+    } else {
+      nextCustomBodyJson = '';
+    }
+  }
 
   const nextBaseUrl =
     input.baseUrl !== undefined
@@ -371,6 +407,7 @@ export async function saveAiConfig(input: AiConfigUpdateInput): Promise<AiPublic
       existing.customEndpointFormat,
     ),
     customHeaders: nextHeaders,
+    customBodyJson: nextCustomBodyJson,
     vertexProjectId: nextVertexProjectId,
     vertexLocation:
       input.vertexLocation?.trim() || existing.vertexLocation || 'us-central1',

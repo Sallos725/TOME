@@ -61,9 +61,10 @@ export function AiSettingsModal({ onClose, onUpdated, onToast }: AiSettingsModal
   const [apiKey, setApiKey] = useState('');
   const [temperature, setTemperature] = useState('0.4');
 
-  // Custom Endpoint fields
+  // Custom Endpoint & Custom JSON Body fields
   const [customEndpointFormat, setCustomEndpointFormat] = useState<CustomEndpointFormat>('openai');
   const [customHeadersText, setCustomHeadersText] = useState('');
+  const [customBodyJson, setCustomBodyJson] = useState('');
 
   // Vertex AI fields
   const [vertexAuthMode, setVertexAuthMode] = useState<VertexAuthMode>('service-account');
@@ -88,6 +89,7 @@ export function AiSettingsModal({ onClose, onUpdated, onToast }: AiSettingsModal
     setModel(cfg.model);
     setTemperature(String(cfg.temperature));
     setCustomEndpointFormat(cfg.customEndpointFormat);
+    setCustomBodyJson(cfg.customBodyJson ?? '');
     setVertexAuthMode(cfg.vertexAuthMode);
     setVertexProjectId(cfg.vertexProjectId);
     setVertexLocation(cfg.vertexLocation || 'us-central1');
@@ -170,6 +172,7 @@ export function AiSettingsModal({ onClose, onUpdated, onToast }: AiSettingsModal
           customEndpointFormat,
           customHeaders: parsedHeaders,
           clearCustomHeaders: opts.clearCustomHeaders,
+          customBodyJson,
           vertexProjectId: vertexProjectId.trim(),
           vertexLocation: vertexLocation.trim() || 'us-central1',
           vertexAuthMode,
@@ -230,6 +233,24 @@ export function AiSettingsModal({ onClose, onUpdated, onToast }: AiSettingsModal
 
   const showApiKeyInput =
     provider !== 'vertex-ai' || vertexAuthMode === 'api-key';
+
+  const customBodyValidation = (() => {
+    const trimmed = customBodyJson.trim();
+    if (!trimmed) return { empty: true, ok: true, error: '' };
+    try {
+      const parsed = JSON.parse(trimmed);
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        return { empty: false, ok: false, error: 'JSON 객체({ ... })여야 합니다' };
+      }
+      return { empty: false, ok: true, error: '' };
+    } catch (err) {
+      return {
+        empty: false,
+        ok: false,
+        error: err instanceof Error ? err.message : 'Invalid JSON',
+      };
+    }
+  })();
 
   return (
     <div className="modal-backdrop" role="dialog" aria-modal="true">
@@ -541,6 +562,102 @@ export function AiSettingsModal({ onClose, onUpdated, onToast }: AiSettingsModal
           </div>
         )}
 
+        {/* Custom JSON Body (All Providers · Deep-Merge) */}
+        <div
+          style={{
+            padding: 10,
+            marginBottom: 12,
+            borderRadius: 6,
+            border: '1px solid var(--border)',
+            background: 'var(--bg)',
+          }}
+        >
+          <div
+            style={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              gap: 6,
+              flexWrap: 'wrap',
+              marginBottom: 6,
+            }}
+          >
+            <strong style={{ fontSize: 12.5 }}>🧩 {t('aiCustomBodySection')}</strong>
+            <div style={{ display: 'flex', gap: 5, alignItems: 'center' }}>
+              {!customBodyValidation.empty && (
+                <span
+                  className={`badge ${customBodyValidation.ok ? 'badge-ok' : 'badge-err'}`}
+                  title={customBodyValidation.error}
+                >
+                  {customBodyValidation.ok ? `✓ ${t('aiCustomBodyValid')}` : `⚠ ${t('aiCustomBodyInvalid')}`}
+                </span>
+              )}
+              {customBodyJson.trim() && (
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => setCustomBodyJson('')}
+                >
+                  {t('aiCustomBodyClear')}
+                </button>
+              )}
+            </div>
+          </div>
+
+          <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', marginBottom: 6 }}>
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() =>
+                setCustomBodyJson(
+                  JSON.stringify({ reasoning_effort: 'medium', max_completion_tokens: 4096 }, null, 2),
+                )
+              }
+            >
+              OpenAI reasoning
+            </button>
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() =>
+                setCustomBodyJson(
+                  JSON.stringify({ max_tokens: 8192, thinking: { type: 'enabled', budget_tokens: 4096 } }, null, 2),
+                )
+              }
+            >
+              Claude thinking
+            </button>
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() =>
+                setCustomBodyJson(
+                  JSON.stringify(
+                    { generationConfig: { maxOutputTokens: 8192, thinkingConfig: { thinkingBudget: 4096 } } },
+                    null,
+                    2,
+                  ),
+                )
+              }
+            >
+              Gemini / Vertex thinking
+            </button>
+          </div>
+
+          <textarea
+            className="textarea mono"
+            style={{ minHeight: 74, fontSize: 11.5 }}
+            placeholder={t('aiCustomBodyPlaceholder')}
+            value={customBodyJson}
+            onChange={(e) => setCustomBodyJson(e.target.value)}
+          />
+          {!customBodyValidation.ok && (
+            <div style={{ fontSize: 11.5, color: 'var(--danger)', marginTop: 4 }}>
+              ⚠ {customBodyValidation.error}
+            </div>
+          )}
+        </div>
+
         {/* Default System Prompt Configuration */}
         <div
           style={{
@@ -640,7 +757,7 @@ export function AiSettingsModal({ onClose, onUpdated, onToast }: AiSettingsModal
             <button
               type="button"
               className="btn btn-primary"
-              disabled={saving}
+              disabled={saving || !customBodyValidation.ok}
               onClick={() => void handleSave()}
             >
               {saving ? t('saving') : t('aiSaveConfigBtn')}

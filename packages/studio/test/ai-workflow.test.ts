@@ -10,6 +10,7 @@ import {
   buildVertexJwtAssertion,
   callAiProvider,
   computeLineDiff,
+  deepMergeJson,
   loadAiStoredConfig,
   parseProposedEdits,
   resolveVertexEndpointUrl,
@@ -269,20 +270,40 @@ build: { timestamp: fixed:0 }
       style: 'anthropic',
     });
 
-    // 3. Custom Endpoint verbatim URL + custom headers secret isolation + live call
+    // 3. Custom Endpoint verbatim URL + custom headers secret isolation + Custom JSON Body deep-merge
+    const merged = deepMergeJson(
+      { generationConfig: { temperature: 0.4 }, contents: [] },
+      JSON.parse(
+        '{"generationConfig":{"thinkingConfig":{"thinkingBudget":2048}},"__proto__":{"polluted":true}}',
+      ) as Record<string, unknown>,
+    );
+    expect(merged.generationConfig).toEqual({
+      temperature: 0.4,
+      thinkingConfig: { thinkingBudget: 2048 },
+    });
+    expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+
+    await expect(
+      saveAiConfig({
+        provider: 'custom-endpoint',
+        customBodyJson: '[1, 2, 3]',
+      }),
+    ).rejects.toThrow(/JSON object/);
+
     let receivedAuth = '';
     let receivedCustom = '';
     let receivedSystem = '';
+    let receivedBody: Record<string, unknown> = {};
     const mockSrv = createHttpServer((req, res) => {
       receivedAuth = String(req.headers.authorization ?? '');
       receivedCustom = String(req.headers['x-gateway-token'] ?? '');
       const chunks: Buffer[] = [];
       req.on('data', (c) => chunks.push(Buffer.from(c)));
       req.on('end', () => {
-        const body = JSON.parse(Buffer.concat(chunks).toString('utf8')) as {
-          messages?: Array<{ role: string; content: string }>;
-        };
-        receivedSystem = body.messages?.[0]?.content ?? '';
+        const body = JSON.parse(Buffer.concat(chunks).toString('utf8')) as Record<string, unknown>;
+        receivedBody = body;
+        const msgs = body.messages as Array<{ role: string; content: string }> | undefined;
+        receivedSystem = msgs?.[0]?.content ?? '';
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(
           JSON.stringify({
@@ -304,8 +325,13 @@ build: { timestamp: fixed:0 }
         apiKey: 'secret-bearer-token',
         customEndpointFormat: 'openai',
         customHeaders: { 'X-Gateway-Token': 'gw-super-secret' },
+        customBodyJson: JSON.stringify({
+          reasoning_effort: 'high',
+          provider: { order: ['Anthropic'] },
+        }),
       });
       expect(pubCustom.customHeaderKeys).toEqual(['X-Gateway-Token']);
+      expect(pubCustom.customBodyJson).toContain('reasoning_effort');
       expect(JSON.stringify(pubCustom)).not.toContain('gw-super-secret');
 
       const storedCustom = await loadAiStoredConfig();
@@ -316,6 +342,9 @@ build: { timestamp: fixed:0 }
       expect(receivedAuth).toBe('Bearer secret-bearer-token');
       expect(receivedCustom).toBe('gw-super-secret');
       expect(receivedSystem).toBe('MY_CUSTOM_SYS');
+      expect(receivedBody.reasoning_effort).toBe('high');
+      expect(receivedBody.provider).toEqual({ order: ['Anthropic'] });
+      expect(receivedBody.temperature).toBe(0.4);
     } finally {
       await new Promise<void>((r) => mockSrv.close(() => r()));
     }

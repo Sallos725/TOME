@@ -1,9 +1,10 @@
 import { createSign } from 'node:crypto';
-import type {
-  AiStoredConfig,
-  CustomEndpointFormat,
-  SystemPromptMode,
-  VertexServiceAccount,
+import {
+  parseCustomBodyJson,
+  type AiStoredConfig,
+  type CustomEndpointFormat,
+  type SystemPromptMode,
+  type VertexServiceAccount,
 } from './ai-config.js';
 
 export interface AiChatMessage {
@@ -217,6 +218,32 @@ export function resolveVertexEndpointUrl(cfg: AiStoredConfig): {
   };
 }
 
+const FORBIDDEN_MERGE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+function isPlainObject(v: unknown): v is Record<string, unknown> {
+  return v !== null && typeof v === 'object' && !Array.isArray(v);
+}
+
+/**
+ * Recursively deep-merges custom JSON body overrides into a provider request payload.
+ * Plain objects merge recursively; arrays and primitives override; prototype keys are ignored.
+ */
+export function deepMergeJson(
+  base: Record<string, unknown>,
+  override: Record<string, unknown>,
+): Record<string, unknown> {
+  const out: Record<string, unknown> = { ...base };
+  for (const [key, val] of Object.entries(override)) {
+    if (FORBIDDEN_MERGE_KEYS.has(key)) continue;
+    if (isPlainObject(val) && isPlainObject(out[key])) {
+      out[key] = deepMergeJson(out[key] as Record<string, unknown>, val);
+    } else {
+      out[key] = val;
+    }
+  }
+  return out;
+}
+
 async function callOpenAiFormat(
   endpointUrl: string,
   headers: Record<string, string>,
@@ -224,18 +251,22 @@ async function callOpenAiFormat(
   systemPrompt: string,
   messages: AiChatMessage[],
   label: string,
+  customBody: Record<string, unknown>,
 ): Promise<AiChatCompletionResult> {
+  const baseBody: Record<string, unknown> = {
+    model: cfg.model,
+    temperature: cfg.temperature,
+    messages: [
+      { role: 'system', content: systemPrompt },
+      ...messages.map((m) => ({ role: m.role, content: m.content })),
+    ],
+  };
+  const finalBody = deepMergeJson(baseBody, customBody);
+
   const resp = await fetch(endpointUrl, {
     method: 'POST',
     headers,
-    body: JSON.stringify({
-      model: cfg.model,
-      temperature: cfg.temperature,
-      messages: [
-        { role: 'system', content: systemPrompt },
-        ...messages.map((m) => ({ role: m.role, content: m.content })),
-      ],
-    }),
+    body: JSON.stringify(finalBody),
   });
 
   if (!resp.ok) {
@@ -262,9 +293,10 @@ async function callAnthropicFormat(
   systemPrompt: string,
   messages: AiChatMessage[],
   label: string,
+  customBody: Record<string, unknown>,
   extraBody: Record<string, unknown> = {},
 ): Promise<AiChatCompletionResult> {
-  const payload: Record<string, unknown> = {
+  const baseBody: Record<string, unknown> = {
     max_tokens: 4096,
     temperature: cfg.temperature,
     system: systemPrompt,
@@ -272,13 +304,14 @@ async function callAnthropicFormat(
     ...extraBody,
   };
   if (!('anthropic_version' in extraBody)) {
-    payload.model = cfg.model;
+    baseBody.model = cfg.model;
   }
+  const finalBody = deepMergeJson(baseBody, customBody);
 
   const resp = await fetch(endpointUrl, {
     method: 'POST',
     headers,
-    body: JSON.stringify(payload),
+    body: JSON.stringify(finalBody),
   });
 
   if (!resp.ok) {
@@ -309,22 +342,26 @@ async function callGeminiFormat(
   systemPrompt: string,
   messages: AiChatMessage[],
   label: string,
+  customBody: Record<string, unknown>,
 ): Promise<AiChatCompletionResult> {
+  const baseBody: Record<string, unknown> = {
+    systemInstruction: {
+      parts: [{ text: systemPrompt }],
+    },
+    generationConfig: {
+      temperature: cfg.temperature,
+    },
+    contents: messages.map((m) => ({
+      role: m.role === 'assistant' ? 'model' : 'user',
+      parts: [{ text: m.content }],
+    })),
+  };
+  const finalBody = deepMergeJson(baseBody, customBody);
+
   const resp = await fetch(endpointUrl, {
     method: 'POST',
     headers,
-    body: JSON.stringify({
-      systemInstruction: {
-        parts: [{ text: systemPrompt }],
-      },
-      generationConfig: {
-        temperature: cfg.temperature,
-      },
-      contents: messages.map((m) => ({
-        role: m.role === 'assistant' ? 'model' : 'user',
-        parts: [{ text: m.content }],
-      })),
-    }),
+    body: JSON.stringify(finalBody),
   });
 
   if (!resp.ok) {
@@ -352,6 +389,7 @@ export async function callAiProvider(
   messages: AiChatMessage[],
 ): Promise<AiChatCompletionResult> {
   const baseUrl = cfg.baseUrl.replace(/\/+$/, '');
+  const customBody = parseCustomBodyJson(cfg.customBodyJson ?? '');
 
   if (cfg.provider === 'openai-compatible') {
     const headers: Record<string, string> = {
@@ -367,6 +405,7 @@ export async function callAiProvider(
       systemPrompt,
       messages,
       'OpenAI-compatible API',
+      customBody,
     );
   }
 
@@ -385,6 +424,7 @@ export async function callAiProvider(
       systemPrompt,
       messages,
       'Anthropic API',
+      customBody,
     );
   }
 
@@ -400,6 +440,7 @@ export async function callAiProvider(
       systemPrompt,
       messages,
       'Gemini API',
+      customBody,
     );
   }
 
@@ -428,6 +469,7 @@ export async function callAiProvider(
         systemPrompt,
         messages,
         'Custom Endpoint (Anthropic)',
+        customBody,
       );
     }
     if (fmt === 'gemini') {
@@ -443,6 +485,7 @@ export async function callAiProvider(
         systemPrompt,
         messages,
         'Custom Endpoint (Gemini)',
+        customBody,
       );
     }
     if (key && !headers.Authorization) {
@@ -455,6 +498,7 @@ export async function callAiProvider(
       systemPrompt,
       messages,
       'Custom Endpoint (OpenAI)',
+      customBody,
     );
   }
 
@@ -496,6 +540,7 @@ export async function callAiProvider(
       systemPrompt,
       messages,
       'Vertex AI (Claude)',
+      customBody,
       { anthropic_version: 'vertex-2023-10-16' },
     );
   }
@@ -507,6 +552,7 @@ export async function callAiProvider(
     systemPrompt,
     messages,
     'Vertex AI (Gemini)',
+    customBody,
   );
 }
 
