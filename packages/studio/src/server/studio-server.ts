@@ -17,10 +17,14 @@ import {
   type ProbeInput,
 } from '@tome/core';
 import type {
+  CreateEntryRequest,
+  SaveEntryRequest,
+  SaveFileRequest,
   StudioBuildOutcome,
   StudioPreviewRequest,
   StudioPreviewResponse,
   StudioProbeResponse,
+  StudioWorkspaceFiles,
   StudioWorkspaceState,
   StudioWsMessage,
 } from './types.js';
@@ -29,6 +33,12 @@ import {
   readStudioWorkspaceSnapshot,
   resolveStudioTimestamp,
 } from './workspace-io.js';
+import {
+  createEntryWriteback,
+  readWorkspaceTextFile,
+  saveEntryWriteback,
+  writeWorkspaceTextFile,
+} from './writeback.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DEFAULT_WEB_DIST = path.resolve(__dirname, '..', 'web');
@@ -98,6 +108,13 @@ export async function startStudioServer(
   let lastValidIr: BotIR | null = null;
   let lastBuild: StudioBuildOutcome | null = null;
 
+  const emptyWorkspaceFiles: StudioWorkspaceFiles = {
+    styleFiles: [],
+    greetingFiles: [],
+    scriptFiles: [],
+    sources: [],
+  };
+
   let state: StudioWorkspaceState = {
     revision: 0,
     targetDir,
@@ -107,6 +124,7 @@ export async function startStudioServer(
     diagnostics: [],
     summary: { error: 0, warn: 0, info: 0 },
     ir: null,
+    workspaceFiles: emptyWorkspaceFiles,
     budget: [],
     outputFilenames: null,
     lastBuild: null,
@@ -141,6 +159,41 @@ export async function startStudioServer(
         return state;
       }
 
+      const globs = loaded.snapshot.resolvedGlobs ?? {};
+      const extractWorkspaceFiles = (ir: BotIR | null): StudioWorkspaceFiles => {
+        if (!ir) return state.workspaceFiles;
+        const scriptFiles: string[] = [];
+        for (let i = 0; i < ir.manifest.scripts.length; i++) {
+          scriptFiles.push(...(globs[`scripts:${i}`] ?? []));
+        }
+        return {
+          descriptionFile:
+            typeof ir.manifest.card.description === 'object'
+              ? ir.manifest.card.description.file
+              : undefined,
+          creatorNotesFile:
+            typeof ir.manifest.card.creatorNotes === 'object'
+              ? ir.manifest.card.creatorNotes.file
+              : undefined,
+          togglesFile:
+            typeof ir.manifest.card.toggles === 'object'
+              ? ir.manifest.card.toggles.file
+              : undefined,
+          defaultVariablesFile:
+            typeof ir.manifest.card.defaultVariables === 'object'
+              ? ir.manifest.card.defaultVariables.file
+              : undefined,
+          styleFiles: globs['card.style'] ?? [],
+          greetingFiles: globs['card.greetings'] ?? [],
+          scriptFiles,
+          sources: ir.manifest.sources.map((s) => ({
+            id: s.id,
+            format: s.format,
+            files: globs[`source:${s.id}`] ?? [],
+          })),
+        };
+      };
+
       if (!compiled.hasErrors && compiled.ir) {
         lastValidIr = compiled.ir;
         nextState = {
@@ -152,6 +205,7 @@ export async function startStudioServer(
           diagnostics: compiled.diagnostics,
           summary: compiled.summary,
           ir: compiled.ir,
+          workspaceFiles: extractWorkspaceFiles(compiled.ir),
           budget: computeBudgetReport(compiled.ir),
           outputFilenames: compiled.outputFilenames,
           lastBuild,
@@ -168,6 +222,7 @@ export async function startStudioServer(
           diagnostics: compiled.diagnostics,
           summary: compiled.summary,
           ir: previewIr,
+          workspaceFiles: extractWorkspaceFiles(previewIr),
           budget: previewIr ? computeBudgetReport(previewIr) : [],
           outputFilenames: compiled.outputFilenames,
           lastBuild,
@@ -189,6 +244,7 @@ export async function startStudioServer(
         summary: { error: 1, warn: 0, info: 0 },
         operationalError: message,
         ir: lastValidIr,
+        workspaceFiles: state.workspaceFiles,
         budget: lastValidIr ? computeBudgetReport(lastValidIr) : [],
         outputFilenames: null,
         lastBuild,
@@ -268,6 +324,61 @@ export async function startStudioServer(
       if (pathname === '/api/refresh' && req.method === 'POST') {
         const latest = await refresh();
         sendJson(res, 200, latest);
+        return;
+      }
+
+      if (pathname === '/api/file' && req.method === 'GET') {
+        const relPath = reqUrl.searchParams.get('path') ?? '';
+        try {
+          const data = await readWorkspaceTextFile(targetDir, relPath);
+          sendJson(res, 200, data);
+        } catch (err) {
+          sendJson(res, 400, { error: err instanceof Error ? err.message : String(err) });
+        }
+        return;
+      }
+
+      if (pathname === '/api/save/file' && req.method === 'POST') {
+        try {
+          const body = (await readJsonBody(req)) as SaveFileRequest;
+          const resWrite = await writeWorkspaceTextFile(targetDir, body.path, body.content);
+          const latest = await refresh();
+          sendJson(res, 200, { ok: true, ...resWrite, state: latest });
+        } catch (err) {
+          sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : String(err) });
+        }
+        return;
+      }
+
+      if (pathname === '/api/save/entry' && req.method === 'POST') {
+        if (!state.ir) {
+          sendJson(res, 409, { ok: false, error: 'No valid workspace IR available' });
+          return;
+        }
+        try {
+          const body = (await readJsonBody(req)) as SaveEntryRequest;
+          const resWrite = await saveEntryWriteback(targetDir, state.ir, body);
+          const latest = await refresh();
+          sendJson(res, 200, { ok: true, ...resWrite, state: latest });
+        } catch (err) {
+          sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : String(err) });
+        }
+        return;
+      }
+
+      if (pathname === '/api/create/entry' && req.method === 'POST') {
+        if (!state.ir) {
+          sendJson(res, 409, { ok: false, error: 'No valid workspace IR available' });
+          return;
+        }
+        try {
+          const body = (await readJsonBody(req)) as CreateEntryRequest;
+          const resWrite = await createEntryWriteback(targetDir, state.ir, body);
+          const latest = await refresh();
+          sendJson(res, 200, { ok: true, ...resWrite, state: latest });
+        } catch (err) {
+          sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : String(err) });
+        }
         return;
       }
 

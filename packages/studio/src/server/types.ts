@@ -17,6 +17,21 @@ export interface StudioBuildOutcome {
   revision: number;
 }
 
+export interface StudioWorkspaceFiles {
+  descriptionFile?: string;
+  creatorNotesFile?: string;
+  togglesFile?: string;
+  defaultVariablesFile?: string;
+  styleFiles: string[];
+  greetingFiles: string[];
+  scriptFiles: string[];
+  sources: Array<{
+    id: string;
+    format: 'frontmatter' | 'heading-blocks' | 'whole-file';
+    files: string[];
+  }>;
+}
+
 export interface StudioWorkspaceState {
   revision: number;
   targetDir: string;
@@ -29,6 +44,7 @@ export interface StudioWorkspaceState {
   operationalError?: string;
   /** Latest valid IR (either from current revision or retained stale preview). */
   ir: BotIR | null;
+  workspaceFiles: StudioWorkspaceFiles;
   budget: BudgetScenarioReport[];
   outputFilenames: { card: string; lorebook: string; regex: string } | null;
   lastBuild: StudioBuildOutcome | null;
@@ -56,6 +72,41 @@ export interface StudioProbeResponse {
   revision: number;
   stale: boolean;
   probe: ProbeResult;
+}
+
+export interface SaveEntryRequest {
+  uid: string;
+  title?: string;
+  keys?: string[];
+  secondaryKeys?: string[];
+  selective?: boolean;
+  order?: number;
+  alwaysActive?: boolean;
+  useRegex?: boolean;
+  caseSensitive?: boolean;
+  toggle?: string;
+  folderId?: string | null;
+  links?: string[];
+  body: string;
+}
+
+export interface CreateEntryRequest {
+  sourceId: string;
+  /** Manifest-relative file path to create (frontmatter/new heading file) or append to (existing heading-blocks file) */
+  targetFile: string;
+  id?: string;
+  title: string;
+  keys: string[];
+  order: number;
+  alwaysActive: boolean;
+  toggle?: string;
+  folderId?: string | null;
+  body: string;
+}
+
+export interface SaveFileRequest {
+  path: string;
+  content: string;
 }
 
 export type StudioWsMessage = {
