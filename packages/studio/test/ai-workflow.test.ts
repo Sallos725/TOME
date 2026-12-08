@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs';
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   computeLineDiff,
   parseProposedEdits,
@@ -27,6 +27,10 @@ async function writeTree(root: string, files: Record<string, string>): Promise<v
     await writeFile(abs, content, 'utf8');
   }
 }
+
+beforeEach(async () => {
+  process.env.TOME_CONFIG_DIR = await makeTempDir('tome-cfg-');
+});
 
 afterEach(async () => {
   if (origConfigDir === undefined) delete process.env.TOME_CONFIG_DIR;

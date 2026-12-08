@@ -1,7 +1,7 @@
 import { mkdtemp, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import WebSocket from 'ws';
 import {
   startStudioServer,
@@ -12,6 +12,7 @@ import {
 
 const tempDirs: string[] = [];
 const runningServers: RunningStudioServer[] = [];
+const origConfigDir = process.env.TOME_CONFIG_DIR;
 
 async function makeTempDir(prefix = 'tome-studio-'): Promise<string> {
   const dir = await mkdtemp(path.join(os.tmpdir(), prefix));
@@ -39,7 +40,13 @@ async function waitForCondition(
   throw new Error(`Timed out after ${timeoutMs}ms waiting for condition`);
 }
 
+beforeEach(async () => {
+  process.env.TOME_CONFIG_DIR = await makeTempDir('tome-cfg-');
+});
+
 afterEach(async () => {
+  if (origConfigDir === undefined) delete process.env.TOME_CONFIG_DIR;
+  else process.env.TOME_CONFIG_DIR = origConfigDir;
   while (runningServers.length > 0) {
     await runningServers.pop()!.close();
   }
