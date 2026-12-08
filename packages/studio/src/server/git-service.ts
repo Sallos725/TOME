@@ -37,6 +37,13 @@ export interface GitCommitDetail extends GitCommitSummary {
   }>;
 }
 
+export interface GitWorktreeInfo {
+  path: string;
+  head: string;
+  branch: string;
+  isCurrent: boolean;
+}
+
 async function runGit(
   cwd: string,
   args: string[],
@@ -227,6 +234,46 @@ export async function getGitCommitDetail(
     date: date ?? '',
     files,
   };
+}
+
+export async function listGitWorktrees(
+  targetDir: string,
+): Promise<{ isGitRepo: boolean; worktrees: GitWorktreeInfo[] }> {
+  const absTarget = path.resolve(targetDir);
+  if (!(await isInsideGitRepo(absTarget))) {
+    return { isGitRepo: false, worktrees: [] };
+  }
+  try {
+    const out = await runGit(absTarget, ['worktree', 'list', '--porcelain']);
+    const blocks = out.stdout.split(/\r?\n\r?\n/).filter((b) => b.trim().length > 0);
+    const worktrees: GitWorktreeInfo[] = [];
+    for (const block of blocks) {
+      let wtPath = '';
+      let head = '';
+      let branch = '(detached)';
+      let isBare = false;
+      for (const line of block.split(/\r?\n/)) {
+        if (line.startsWith('worktree ')) wtPath = line.slice('worktree '.length).trim();
+        else if (line.startsWith('HEAD ')) head = line.slice('HEAD '.length).trim().slice(0, 7);
+        else if (line.startsWith('branch ')) {
+          branch = line.slice('branch '.length).trim().replace(/^refs\/heads\//, '');
+        } else if (line.trim() === 'bare') {
+          isBare = true;
+        }
+      }
+      if (!wtPath || isBare) continue;
+      const resolvedWt = path.resolve(wtPath);
+      worktrees.push({
+        path: resolvedWt,
+        head,
+        branch,
+        isCurrent: resolvedWt === absTarget,
+      });
+    }
+    return { isGitRepo: true, worktrees };
+  } catch {
+    return { isGitRepo: true, worktrees: [] };
+  }
 }
 
 export async function commitGitChanges(

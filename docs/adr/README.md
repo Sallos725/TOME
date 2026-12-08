@@ -16,3 +16,4 @@ TOME의 주요 아키텍처 및 구현 결정을 기록합니다.
 | [0010](./0010-charx-and-module-charx-packaging.md) | `.charx` / `.module.charx` 패키징 및 `kind: module` 아키텍처 | Accepted | 2026-12-08 |
 | [0011](./0011-custom-system-prompt-endpoint-and-vertex-ai.md) | 커스텀 시스템 프롬프트, Custom Endpoint 및 Google Vertex AI 지원 | Accepted | 2026-12-08 |
 | [0012](./0012-mcp-server-and-local-agent-cli-provider.md) | TOME MCP 서버 (`tome mcp`) 및 Studio Local Agent CLI 프로바이더 | Accepted | 2026-12-08 |
+| [0013](./0013-m3-settings-bpe-tokenizer-import-docs-sync-and-tauri-desktop.md) | M3 통합 설정(Catppuccin Mocha), BPE 토크나이저, 역임포트, Docs Sync 및 Tauri 데스크톱 번들 | Accepted | 2026-12-08 |

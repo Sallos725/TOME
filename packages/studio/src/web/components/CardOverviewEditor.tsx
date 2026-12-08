@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { StudioWorkspaceState } from '../../server/types.js';
 import { useI18n } from '../i18n.js';
+import { IconOverview, IconSparkles } from './Icons.js';
 
 interface CardOverviewEditorProps {
   state: StudioWorkspaceState;
@@ -89,8 +90,9 @@ export function CardOverviewEditor({ state, onSaved }: CardOverviewEditorProps) 
   return (
     <div>
       <div className="card-header">
-        <h2 className="card-title" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <span>📋 {t('overviewTitle')}</span>
+        <h2 className="card-title">
+          <IconOverview size={16} style={{ color: 'var(--accent)' }} />
+          <span>{t('overviewTitle')}</span>
           {isDirty && <span className="badge badge-warn">● {t('unsaved')}</span>}
         </h2>
         <div style={{ display: 'flex', gap: 6 }}>
@@ -203,8 +205,9 @@ export function CardOverviewEditor({ state, onSaved }: CardOverviewEditorProps) 
       </div>
 
       <div className="card-box">
-        <h3 className="card-title" style={{ marginBottom: 8 }}>
-          ✨ {t('quickGuideTitle')}
+        <h3 className="card-title" style={{ marginBottom: 10 }}>
+          <IconSparkles size={15} style={{ color: 'var(--accent)' }} />
+          <span>{t('quickGuideTitle')}</span>
         </h3>
         <ol style={{ margin: 0, paddingLeft: 18, color: 'var(--text-muted)' }}>
           <li style={{ marginBottom: 4 }}>{t('quickGuide1')}</li>

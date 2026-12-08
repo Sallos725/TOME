@@ -15,6 +15,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
+    "js-tiktoken": "^1.0.21",
     "picomatch": "^4.0.2",
     "yaml": "^2.7.0",
     "zod": "^3.24.2"

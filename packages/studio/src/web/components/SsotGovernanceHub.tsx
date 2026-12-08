@@ -1,6 +1,16 @@
 import { useState } from 'react';
 import type { AiContextBundleResponse, StudioWorkspaceState } from '../../server/types.js';
 import { useI18n } from '../i18n.js';
+import {
+  IconBot,
+  IconCompass,
+  IconCopy,
+  IconFileText,
+  IconGlobe,
+  IconPuzzle,
+  IconScale,
+  IconSparkles,
+} from './Icons.js';
 
 interface SsotGovernanceHubProps {
   state: StudioWorkspaceState;
@@ -127,14 +137,18 @@ export function SsotGovernanceHub({
   return (
     <div>
       <div className="card-header">
-        <h2 className="card-title">🧭 {t('govHubTitle')}</h2>
+        <h2 className="card-title">
+          <IconCompass size={16} style={{ color: 'var(--accent)' }} />
+          <span>{t('govHubTitle')}</span>
+        </h2>
       </div>
 
       {/* 1. AGENTS.md / AI Instructions */}
       <div className="card-box">
         <div className="card-header" style={{ marginBottom: 8 }}>
           <h3 className="card-title" style={{ fontSize: 14 }}>
-            🤖 {t('govAgentsSection')}
+            <IconBot size={15} style={{ color: 'var(--accent)' }} />
+            <span>{t('govAgentsSection')}</span>
           </h3>
           {!hasAgentsMd && (
             <button
@@ -159,7 +173,8 @@ export function SsotGovernanceHub({
                 className="btn"
                 onClick={() => onOpenDoc(g, 'itemAgentsGuide')}
               >
-                📘 {g}
+                <IconFileText size={14} style={{ color: 'var(--accent)' }} />
+                <span>{g}</span>
               </button>
             ))}
           </div>
@@ -170,7 +185,10 @@ export function SsotGovernanceHub({
       <div className="card-box">
         <div className="card-header" style={{ marginBottom: 8 }}>
           <h3 className="card-title" style={{ fontSize: 14 }}>
-            🧩 {t('govSkillsSection')} ({docs.skillDocs.length})
+            <IconPuzzle size={15} style={{ color: 'var(--accent)' }} />
+            <span>
+              {t('govSkillsSection')} ({docs.skillDocs.length})
+            </span>
           </h3>
           {!hasSkillsMd && (
             <button
@@ -195,7 +213,8 @@ export function SsotGovernanceHub({
                 className="btn"
                 onClick={() => onOpenDoc(sk, 'itemSkillDoc')}
               >
-                🧩 {sk}
+                <IconPuzzle size={14} style={{ color: 'var(--accent)' }} />
+                <span>{sk}</span>
               </button>
             ))}
           </div>
@@ -206,7 +225,10 @@ export function SsotGovernanceHub({
       <div className="card-box">
         <div className="card-header" style={{ marginBottom: 8 }}>
           <h3 className="card-title" style={{ fontSize: 14 }}>
-            📐 {t('govAdrSection')} ({docs.adrs.filter((a) => !a.endsWith('/README.md')).length})
+            <IconScale size={15} style={{ color: 'var(--accent)' }} />
+            <span>
+              {t('govAdrSection')} ({docs.adrs.filter((a) => !a.endsWith('/README.md')).length})
+            </span>
           </h3>
           <button
             type="button"
@@ -283,7 +305,10 @@ export function SsotGovernanceHub({
                 }}
                 onClick={() => onOpenDoc(adr, 'itemAdr')}
               >
-                <span className="mono">📄 {adr}</span>
+                <span className="nav-item-label mono">
+                  <IconFileText size={13} />
+                  <span>{adr}</span>
+                </span>
                 <span className="badge">{t('tabEdit')}</span>
               </button>
             ))}
@@ -295,7 +320,10 @@ export function SsotGovernanceHub({
       <div className="card-box">
         <div className="card-header" style={{ marginBottom: 8 }}>
           <h3 className="card-title" style={{ fontSize: 14 }}>
-            🌍 {t('govWorldSection')} ({docs.worldDocs.length})
+            <IconGlobe size={15} style={{ color: 'var(--info)' }} />
+            <span>
+              {t('govWorldSection')} ({docs.worldDocs.length})
+            </span>
           </h3>
         </div>
 
@@ -315,7 +343,10 @@ export function SsotGovernanceHub({
                 }}
                 onClick={() => onOpenDoc(w, 'itemWorldDoc')}
               >
-                <span className="mono">📖 {w}</span>
+                <span className="nav-item-label mono">
+                  <IconGlobe size={13} />
+                  <span>{w}</span>
+                </span>
                 <span className="badge">{t('tabEdit')}</span>
               </button>
             ))}
@@ -327,7 +358,8 @@ export function SsotGovernanceHub({
       <div className="card-box">
         <div className="card-header" style={{ marginBottom: 8 }}>
           <h3 className="card-title" style={{ fontSize: 14 }}>
-            ✨ {t('govAiBundleSection')}
+            <IconSparkles size={15} style={{ color: 'var(--accent)' }} />
+            <span>{t('govAiBundleSection')}</span>
           </h3>
           <div style={{ display: 'flex', gap: 6 }}>
             <button
@@ -344,7 +376,8 @@ export function SsotGovernanceHub({
                 className="btn btn-sm"
                 onClick={() => void handleCopyBundle()}
               >
-                📋 {t('copyAiBundleBtn')}
+                <IconCopy size={12} />
+                <span>{t('copyAiBundleBtn')}</span>
               </button>
             )}
           </div>

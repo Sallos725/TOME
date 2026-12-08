@@ -1,6 +1,7 @@
 import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { normalizeTokenizerKind, type TokenizerKind } from '@tome/core';
 
 export type AiProviderKind =
   | 'openai-compatible'
@@ -47,6 +48,7 @@ export interface AiStoredConfig {
   cliArgs: string;
   cliMode: LocalCliMode;
   cliTimeoutSec: number;
+  tokenizer: TokenizerKind;
 }
 
 export interface AiPublicConfig {
@@ -75,6 +77,7 @@ export interface AiPublicConfig {
   cliArgs: string;
   cliMode: LocalCliMode;
   cliTimeoutSec: number;
+  tokenizer: TokenizerKind;
   configPath: string;
 }
 
@@ -107,6 +110,7 @@ export interface AiConfigUpdateInput {
   cliArgs?: string;
   cliMode?: LocalCliMode;
   cliTimeoutSec?: number;
+  tokenizer?: TokenizerKind;
 }
 
 export const DEFAULT_BASE_URLS: Record<AiProviderKind, string> = {
@@ -347,6 +351,7 @@ export async function loadAiStoredConfig(): Promise<AiStoredConfig> {
         parsed.cliTimeoutSec <= 600
           ? Math.round(parsed.cliTimeoutSec)
           : 180,
+      tokenizer: normalizeTokenizerKind(parsed.tokenizer),
     };
   } catch {
     return {
@@ -371,6 +376,7 @@ export async function loadAiStoredConfig(): Promise<AiStoredConfig> {
       cliArgs: '',
       cliMode: 'propose-only',
       cliTimeoutSec: 180,
+      tokenizer: 'approx',
     };
   }
 }
@@ -415,6 +421,7 @@ export function toPublicAiConfig(cfg: AiStoredConfig): AiPublicConfig {
     cliArgs: cfg.cliArgs,
     cliMode: cfg.cliMode,
     cliTimeoutSec: cfg.cliTimeoutSec,
+    tokenizer: cfg.tokenizer,
     configPath: getAiConfigFilePath(),
   };
 }
@@ -532,6 +539,10 @@ export async function saveAiConfig(input: AiConfigUpdateInput): Promise<AiPublic
       input.cliTimeoutSec <= 600
         ? Math.round(input.cliTimeoutSec)
         : existing.cliTimeoutSec,
+    tokenizer:
+      input.tokenizer !== undefined
+        ? normalizeTokenizerKind(input.tokenizer)
+        : existing.tokenizer,
   };
 
   const dir = getLocalTomeConfigDir();

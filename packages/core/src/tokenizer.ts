@@ -1,4 +1,7 @@
+import { getEncoding, type Tiktoken } from 'js-tiktoken';
 import type { Tokenizer } from './types.js';
+
+export type TokenizerKind = 'approx' | 'o200k' | 'cl100k';
 
 /**
  * Default pluggable BPE-like approximate tokenizer (ADR-0003).
@@ -37,3 +40,40 @@ export const defaultApproximateTokenizer: Tokenizer = {
     return Math.max(1, tokens);
   },
 };
+
+const bpeCache = new Map<'o200k_base' | 'cl100k_base', Tiktoken>();
+
+function getCachedBpeEncoding(encodingName: 'o200k_base' | 'cl100k_base'): Tiktoken {
+  const existing = bpeCache.get(encodingName);
+  if (existing) return existing;
+  const created = getEncoding(encodingName);
+  bpeCache.set(encodingName, created);
+  return created;
+}
+
+function createBpeTokenizer(encodingName: 'o200k_base' | 'cl100k_base'): Tokenizer {
+  return {
+    name: encodingName,
+    approximate: false,
+    countTokens(text: string): number {
+      if (!text) return 0;
+      const enc = getCachedBpeEncoding(encodingName);
+      // Allow all special tokens as plain text so lorebook markers never throw
+      return enc.encode(text, 'all').length;
+    },
+  };
+}
+
+export function normalizeTokenizerKind(raw: string | undefined): TokenizerKind {
+  const lower = (raw ?? 'approx').trim().toLowerCase();
+  if (lower === 'o200k' || lower === 'o200k_base') return 'o200k';
+  if (lower === 'cl100k' || lower === 'cl100k_base') return 'cl100k';
+  return 'approx';
+}
+
+export function getTokenizer(kind: TokenizerKind | string = 'approx'): Tokenizer {
+  const normalized = normalizeTokenizerKind(kind);
+  if (normalized === 'o200k') return createBpeTokenizer('o200k_base');
+  if (normalized === 'cl100k') return createBpeTokenizer('cl100k_base');
+  return defaultApproximateTokenizer;
+}

@@ -7,9 +7,11 @@ import { fileURLToPath } from 'node:url';
 import chokidar, { type FSWatcher } from 'chokidar';
 import { WebSocketServer, type WebSocket } from 'ws';
 import {
+  analyzeDocsSync,
   buildDefaultToggleMap,
   compileProject,
   computeBudgetReport,
+  getTokenizer,
   parseManifest,
   prepareRisuHtmlPreview,
   probeBotIR,
@@ -35,6 +37,7 @@ import {
   getGitCommitDetail,
   getGitLog,
   getGitStatus,
+  listGitWorktrees,
 } from './git-service.js';
 import {
   initStarterWorkspace,
@@ -87,8 +90,9 @@ import {
   writeWorkspaceTextFile,
 } from './writeback.js';
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const DEFAULT_WEB_DIST = path.resolve(__dirname, '..', 'web');
+const DEFAULT_WEB_DIST = process.env.TOME_STUDIO_WEB_DIR?.trim()
+  ? path.resolve(process.env.TOME_STUDIO_WEB_DIR.trim())
+  : path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'web');
 
 const MIME_TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -242,7 +246,9 @@ export async function startStudioServer(
     let nextState: StudioWorkspaceState;
     try {
       const loaded = await readStudioWorkspaceSnapshot(targetDir);
-      const compiled = compileProject(loaded.snapshot);
+      const aiCfg = await loadAiStoredConfig();
+      const activeTokenizer = getTokenizer(aiCfg.tokenizer);
+      const compiled = compileProject(loaded.snapshot, { tokenizer: activeTokenizer });
       const governanceDocs = await discoverGovernanceDocs(targetDir);
 
       // Discard slow refresh if a newer revision has already been requested
@@ -307,7 +313,7 @@ export async function startStudioServer(
           summary: compiled.summary,
           ir: lastValidIr,
           workspaceFiles: extractWorkspaceFiles(lastValidIr),
-          budget: computeBudgetReport(compiled.ir),
+          budget: computeBudgetReport(compiled.ir, activeTokenizer),
           outputFilenames: compiled.outputFilenames,
           lastBuild,
           updatedAt: new Date().toISOString(),
@@ -324,7 +330,7 @@ export async function startStudioServer(
           summary: compiled.summary,
           ir: previewIr,
           workspaceFiles: extractWorkspaceFiles(previewIr),
-          budget: previewIr ? computeBudgetReport(previewIr) : [],
+          budget: previewIr ? computeBudgetReport(previewIr, activeTokenizer) : [],
           outputFilenames: compiled.outputFilenames,
           lastBuild,
           updatedAt: new Date().toISOString(),
@@ -640,7 +646,11 @@ export async function startStudioServer(
       if (pathname === '/api/ai/config' && req.method === 'POST') {
         try {
           const body = (await readJsonBody(req)) as AiConfigUpdateInput;
+          const prev = await loadAiStoredConfig();
           const pub = await saveAiConfig(body);
+          if (prev.tokenizer !== pub.tokenizer) {
+            await refresh();
+          }
           sendJson(res, 200, { ok: true, config: pub });
         } catch (err) {
           sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : String(err) });
@@ -821,6 +831,41 @@ export async function startStudioServer(
         return;
       }
 
+      // --- Docs Sync & Roster Matrix Audit (world/ <-> bot/) ---
+      if (pathname === '/api/docs-sync' && req.method === 'GET') {
+        if (!state.ir) {
+          sendJson(res, 409, { error: 'No valid workspace IR available' });
+          return;
+        }
+        try {
+          const worldDocs: Record<string, string> = {};
+          for (const rel of state.workspaceFiles.docs.worldDocs) {
+            try {
+              const { absPath } = assertInsideWorkspace(targetDir, rel);
+              worldDocs[rel] = await readFile(absPath, 'utf8');
+            } catch {
+              // ignore unreadable doc
+            }
+          }
+          const aiCfg = await loadAiStoredConfig();
+          const report = analyzeDocsSync(state.ir, worldDocs, getTokenizer(aiCfg.tokenizer));
+          sendJson(res, 200, report);
+        } catch (err) {
+          sendJson(res, 500, { error: err instanceof Error ? err.message : String(err) });
+        }
+        return;
+      }
+
+      if (pathname === '/api/git/worktrees' && req.method === 'GET') {
+        try {
+          const wt = await listGitWorktrees(targetDir);
+          sendJson(res, 200, wt);
+        } catch (err) {
+          sendJson(res, 500, { error: err instanceof Error ? err.message : String(err) });
+        }
+        return;
+      }
+
       // --- Multi-Project Workspace Registry & Hot-Switching ---
       if (pathname === '/api/workspaces' && req.method === 'GET') {
         const workspaces = await listWorkspaces(targetDir);
@@ -895,15 +940,20 @@ export async function startStudioServer(
           return;
         }
         const body = (await readJsonBody(req)) as Partial<ProbeInput>;
-        const probe = probeBotIR(state.ir, {
-          messages: Array.isArray(body.messages) ? body.messages : [],
-          toggles: body.toggles ?? {},
-          variables: body.variables ?? {},
-          seed: typeof body.seed === 'number' ? body.seed : 0,
-          greetingIndex: body.greetingIndex,
-          userName: body.userName,
-          charName: body.charName,
-        });
+        const aiCfg = await loadAiStoredConfig();
+        const probe = probeBotIR(
+          state.ir,
+          {
+            messages: Array.isArray(body.messages) ? body.messages : [],
+            toggles: body.toggles ?? {},
+            variables: body.variables ?? {},
+            seed: typeof body.seed === 'number' ? body.seed : 0,
+            greetingIndex: body.greetingIndex,
+            userName: body.userName,
+            charName: body.charName,
+          },
+          getTokenizer(aiCfg.tokenizer),
+        );
         const resp: StudioProbeResponse = {
           revision: state.revision,
           stale: state.stale,
