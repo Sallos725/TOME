@@ -1,172 +1,388 @@
-import { useEffect, useRef, useState } from 'react';
-import { EntriesTab } from './components/EntriesTab.js';
-import { HealthTab } from './components/HealthTab.js';
-import { LiveLabTab } from './components/LiveLabTab.js';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { BotExplorer, type ActiveSelection } from './components/BotExplorer.js';
+import { EntryEditor } from './components/EntryEditor.js';
+import { LiveDock } from './components/LiveDock.js';
+import { NewEntryModal } from './components/NewEntryModal.js';
+import { ProblemsDrawer } from './components/ProblemsDrawer.js';
+import { RosterBoard } from './components/RosterBoard.js';
+import { TextFileEditor } from './components/TextFileEditor.js';
+import { useScrollPreservation } from './hooks/useScrollPreservation.js';
 import { useStudioState } from './hooks/useStudioState.js';
+import { I18nContext, MESSAGES, type Locale, type MessageKey } from './i18n.js';
 
-type TabId = 'health' | 'entries' | 'livelab';
+function getInitialLocale(): Locale {
+  try {
+    const saved = window.localStorage.getItem('tome-studio-locale');
+    if (saved === 'ko' || saved === 'en') return saved;
+  } catch {
+    // ignore storage errors
+  }
+  return 'ko';
+}
 
 export function App() {
+  const [locale, setLocaleState] = useState<Locale>(getInitialLocale);
+  const setLocale = useCallback((next: Locale) => {
+    setLocaleState(next);
+    try {
+      window.localStorage.setItem('tome-studio-locale', next);
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const t = useCallback((key: MessageKey) => MESSAGES[locale][key], [locale]);
+  const i18nValue = useMemo(() => ({ locale, setLocale, t }), [locale, setLocale, t]);
+
   const { state, wsStatus, building, refreshing, triggerRefresh, triggerBuild } =
     useStudioState();
-  const [activeTab, setActiveTab] = useState<TabId>('health');
+
+  const [selection, setSelection] = useState<ActiveSelection>({ kind: 'overview' });
+  const [showLiveDock, setShowLiveDock] = useState(true);
+  const [showProblems, setShowProblems] = useState(false);
+  const [showNewEntry, setShowNewEntry] = useState(false);
+  const [toast, setToast] = useState<{ text: string; isError?: boolean } | null>(null);
   const [showBackToTop, setShowBackToTop] = useState(false);
-  const mainViewportRef = useRef<HTMLDivElement>(null);
+  const centerScrollRef = useRef<HTMLDivElement>(null);
+
+  const showToast = useCallback((text: string, isError = false) => {
+    setToast({ text, isError });
+  }, []);
 
   useEffect(() => {
-    const el = mainViewportRef.current;
+    if (!toast) return;
+    const timer = setTimeout(() => setToast(null), 3200);
+    return () => clearTimeout(timer);
+  }, [toast]);
+
+  useEffect(() => {
+    const el = centerScrollRef.current;
     if (!el) return;
-    const onScroll = () => {
-      setShowBackToTop(el.scrollTop > 220);
-    };
+    const onScroll = () => setShowBackToTop(el.scrollTop > 260);
     el.addEventListener('scroll', onScroll, { passive: true });
     return () => el.removeEventListener('scroll', onScroll);
   }, []);
 
-  const scrollToTop = () => {
-    mainViewportRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+  const navKey =
+    selection.kind === 'entry'
+      ? `entry:${selection.uid}`
+      : selection.kind === 'file'
+        ? `file:${selection.path}`
+        : selection.kind;
+
+  useScrollPreservation([centerScrollRef], [state?.revision], navKey);
+
+  const selectedEntry = useMemo(() => {
+    if (selection.kind !== 'entry' || !state?.ir) return null;
+    return state.ir.lorebook.entries.find((e) => e.uid === selection.uid) ?? null;
+  }, [selection, state?.ir]);
+
+  const handleBuildClick = async () => {
+    const out = await triggerBuild();
+    if (out) {
+      if (out.ok) {
+        showToast(`${t('buildOk')} (${out.written?.length ?? 0} files)`);
+      } else {
+        showToast(out.error ?? t('buildFailed'), true);
+        setShowProblems(true);
+      }
+    }
   };
 
-  return (
-    <div className="studio-shell">
-      {/* Global Header */}
-      <header className="topbar">
-        <div className="topbar-left">
-          <span className="brand">TOME STUDIO</span>
-          <div className="workspace-meta">
-            <span className="workspace-name">
-              {state?.ir?.card.name ?? 'Loading workspace...'}
-            </span>
-            <span className="workspace-path">{state?.targetDir ?? ''}</span>
-          </div>
-        </div>
+  const defaultBudget = state?.budget[0];
 
-        <div className="topbar-right">
-          <span
-            className={`badge ${
-              wsStatus === 'live'
-                ? 'badge-ok'
-                : wsStatus === 'reconnecting'
-                  ? 'badge-warn'
-                  : 'badge-info'
-            }`}
-          >
-            WS: {wsStatus.toUpperCase()}
-          </span>
-          {state && (
-            <>
-              <span className="badge badge-mono">rev #{state.revision}</span>
-              <span
-                className={`badge ${
-                  state.summary.error > 0
-                    ? 'badge-err'
-                    : state.summary.warn > 0
-                      ? 'badge-warn'
-                      : 'badge-ok'
-                }`}
-              >
-                {state.summary.error}E · {state.summary.warn}W · {state.summary.info}I
+  return (
+    <I18nContext.Provider value={i18nValue}>
+      <div className="ide-shell">
+        {/* Global Top Header */}
+        <header className="topbar">
+          <div className="topbar-left">
+            <span className="brand">{t('brand')}</span>
+            <div className="workspace-meta">
+              <span className="workspace-name">
+                {state?.ir?.card.name ?? t('loadingWorkspace')}
               </span>
-              {state.stale && <span className="badge badge-warn">STALE PREVIEW</span>}
-            </>
+              <span className="workspace-path">{state?.targetDir ?? ''}</span>
+            </div>
+          </div>
+
+          <div className="topbar-right">
+            <span
+              className={`badge ${
+                wsStatus === 'live'
+                  ? 'badge-ok'
+                  : wsStatus === 'reconnecting'
+                    ? 'badge-warn'
+                    : 'badge-info'
+              }`}
+            >
+              ● {wsStatus === 'live' ? t('wsLive') : wsStatus === 'reconnecting' ? t('wsReconnecting') : t('wsConnecting')}
+            </span>
+
+            {state && (
+              <>
+                <span className="badge badge-mono">rev #{state.revision}</span>
+                {state.stale && <span className="badge badge-warn">{t('staleBadge')}</span>}
+              </>
+            )}
+
+            {/* Explicit ON/OFF Live Preview Dock Toggle */}
+            <button
+              type="button"
+              className="toggle-btn"
+              aria-pressed={showLiveDock}
+              onClick={() => setShowLiveDock((v) => !v)}
+            >
+              {t('livePreviewToggle')}: {showLiveDock ? 'ON' : 'OFF'}
+            </button>
+
+            {/* Language Selector (KO default / EN) */}
+            <select
+              className="select"
+              style={{ padding: '4px 8px', fontSize: 12 }}
+              value={locale}
+              onChange={(e) => setLocale(e.target.value as Locale)}
+              aria-label={t('languageLabel')}
+            >
+              <option value="ko">🇰🇷 한국어</option>
+              <option value="en">🇺🇸 English</option>
+            </select>
+
+            <button
+              type="button"
+              className="btn btn-sm"
+              disabled={refreshing}
+              onClick={() => void triggerRefresh()}
+            >
+              {refreshing ? t('refreshing') : t('refresh')}
+            </button>
+
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              disabled={!state?.buildEnabled || building}
+              onClick={() => void handleBuildClick()}
+              title={state?.buildEnabled ? t('buildTooltipOk') : t('buildTooltipDisabled')}
+            >
+              {building ? t('building') : t('exportBuild')}
+            </button>
+          </div>
+        </header>
+
+        {/* Stale Banner */}
+        {state?.stale && (
+          <div className="stale-banner" role="alert">
+            <span>⚠ {t('staleBanner')}</span>
+            <button type="button" className="btn btn-sm" onClick={() => setShowProblems(true)}>
+              {t('viewErrors')}
+            </button>
+          </div>
+        )}
+
+        {/* 3-Pane IDE Body */}
+        <div className="ide-body">
+          {state && (
+            <BotExplorer
+              state={state}
+              selection={selection}
+              onSelect={setSelection}
+              onOpenNewEntry={() => setShowNewEntry(true)}
+            />
           )}
 
-          <button
-            type="button"
-            className="btn btn-sm"
-            disabled={refreshing}
-            onClick={() => void triggerRefresh()}
-          >
-            {refreshing ? 'Refreshing...' : 'Refresh'}
-          </button>
-          <button
-            type="button"
-            className="btn btn-primary btn-sm"
-            disabled={!state?.buildEnabled || building}
-            onClick={() => void triggerBuild()}
-            title={
-              state?.buildEnabled
-                ? 'Revalidate current workspace and publish artifacts'
-                : 'Fix validation errors to enable Build'
-            }
-          >
-            {building ? 'Building...' : 'Build'}
-          </button>
+          {/* Center Workbench */}
+          <main className="center-pane">
+            <div ref={centerScrollRef} className="center-scroll">
+              {!state ? (
+                <div className="card-box" style={{ color: 'var(--text-muted)' }}>
+                  {t('loadingWorkspace')}
+                </div>
+              ) : selection.kind === 'overview' ? (
+                <div>
+                  <div className="card-header">
+                    <h2 className="card-title">📋 {t('overviewTitle')}</h2>
+                  </div>
+
+                  {state.ir && (
+                    <>
+                      <div className="stat-grid">
+                        <div className="stat-card">
+                          <div className="field-label">{t('statEntries')}</div>
+                          <div className="stat-num">{state.ir.lorebook.entries.length}</div>
+                        </div>
+                        <div className="stat-card">
+                          <div className="field-label">{t('statFolders')}</div>
+                          <div className="stat-num">{state.ir.lorebook.folders.length}</div>
+                        </div>
+                        <div className="stat-card">
+                          <div className="field-label">{t('statToggles')}</div>
+                          <div className="stat-num">
+                            {state.ir.toggles.filter((x) => x.key).length}
+                          </div>
+                        </div>
+                        <div className="stat-card">
+                          <div className="field-label">{t('statScripts')}</div>
+                          <div className="stat-num">{state.ir.regex.length}</div>
+                        </div>
+                        <div className="stat-card">
+                          <div className="field-label">{t('statGreetings')}</div>
+                          <div className="stat-num">
+                            {(state.ir.card.firstMes ? 1 : 0) +
+                              state.ir.card.alternateGreetings.length}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="card-box">
+                        <table className="data-table">
+                          <tbody>
+                            <tr>
+                              <th style={{ width: 150 }}>{t('metaName')}</th>
+                              <td>{state.ir.card.name}</td>
+                            </tr>
+                            <tr>
+                              <th>{t('metaNickname')}</th>
+                              <td>{state.ir.card.nickname || '—'}</td>
+                            </tr>
+                            <tr>
+                              <th>{t('metaVersion')}</th>
+                              <td>{state.ir.card.version || '—'}</td>
+                            </tr>
+                            <tr>
+                              <th>{t('metaCreator')}</th>
+                              <td>{state.ir.card.creator || '—'}</td>
+                            </tr>
+                            <tr>
+                              <th>{t('metaTags')}</th>
+                              <td>
+                                <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
+                                  {state.ir.card.tags.map((tg) => (
+                                    <span key={tg} className="badge">
+                                      {tg}
+                                    </span>
+                                  ))}
+                                </div>
+                              </td>
+                            </tr>
+                            {state.outputFilenames && (
+                              <tr>
+                                <th>{t('metaOutputs')}</th>
+                                <td className="mono">
+                                  {state.outputFilenames.card} · {state.outputFilenames.lorebook} ·{' '}
+                                  {state.outputFilenames.regex}
+                                </td>
+                              </tr>
+                            )}
+                          </tbody>
+                        </table>
+                      </div>
+
+                      <div className="card-box">
+                        <h3 className="card-title" style={{ marginBottom: 8 }}>
+                          ✨ {t('quickGuideTitle')}
+                        </h3>
+                        <ol style={{ margin: 0, paddingLeft: 18, color: 'var(--text-muted)' }}>
+                          <li style={{ marginBottom: 4 }}>{t('quickGuide1')}</li>
+                          <li style={{ marginBottom: 4 }}>{t('quickGuide2')}</li>
+                          <li>{t('quickGuide3')}</li>
+                        </ol>
+                      </div>
+                    </>
+                  )}
+                </div>
+              ) : selection.kind === 'file' ? (
+                <TextFileEditor
+                  filePath={selection.path}
+                  labelKey={selection.labelKey}
+                  titleOverride={selection.title}
+                  ir={state.ir}
+                  revision={state.revision}
+                  onSaved={showToast}
+                />
+              ) : selection.kind === 'entry' && selectedEntry ? (
+                <EntryEditor
+                  entry={selectedEntry}
+                  toggles={state.ir?.toggles ?? []}
+                  onSaved={showToast}
+                />
+              ) : selection.kind === 'roster' && state.ir ? (
+                <RosterBoard
+                  ir={state.ir}
+                  onSelectEntry={(uid) => setSelection({ kind: 'entry', uid })}
+                />
+              ) : (
+                <div className="card-box" style={{ color: 'var(--text-muted)' }}>
+                  {t('noFileConfigured')}
+                </div>
+              )}
+
+              {showBackToTop && (
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm back-to-top"
+                  onClick={() =>
+                    centerScrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' })
+                  }
+                >
+                  ↑ {t('backToTop')}
+                </button>
+              )}
+            </div>
+          </main>
+
+          {/* Right Live Preview & Probe Dock */}
+          {state && showLiveDock && (
+            <LiveDock
+              state={state}
+              onSelectEntry={(uid) => setSelection({ kind: 'entry', uid })}
+            />
+          )}
         </div>
-      </header>
 
-      {/* Stale preview warning banner */}
-      {state?.stale && (
-        <div className="stale-banner" role="alert">
-          <span>
-            Current workspace has validation errors. Showing last valid preview (stale). Build is
-            disabled until all errors are fixed.
-          </span>
-          <button
-            type="button"
-            className="btn btn-sm"
-            onClick={() => setActiveTab('health')}
-          >
-            View Errors
-          </button>
-        </div>
-      )}
+        {/* Collapsible Bottom Problems / Token Budget / Build Drawer */}
+        {state && showProblems && (
+          <ProblemsDrawer state={state} onClose={() => setShowProblems(false)} />
+        )}
 
-      {/* Navigation Tabs */}
-      <nav className="tabbar" aria-label="Studio views">
-        <button
-          type="button"
-          className={`tab-btn ${activeTab === 'health' ? 'active' : ''}`}
-          onClick={() => setActiveTab('health')}
-        >
-          Health &amp; Build
-        </button>
-        <button
-          type="button"
-          className={`tab-btn ${activeTab === 'entries' ? 'active' : ''}`}
-          onClick={() => setActiveTab('entries')}
-        >
-          Entries &amp; Provenance
-        </button>
-        <button
-          type="button"
-          className={`tab-btn ${activeTab === 'livelab' ? 'active' : ''}`}
-          onClick={() => setActiveTab('livelab')}
-        >
-          Live Lab
-        </button>
-      </nav>
-
-      {/* Main Scrollable Viewport */}
-      <main ref={mainViewportRef} className="main-viewport">
-        {!state ? (
-          <div className="section-card" style={{ color: 'var(--text-muted)' }}>
-            Connecting to TOME Studio server...
+        {/* Bottom Status Bar */}
+        <footer className="statusbar">
+          <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() => setShowProblems((v) => !v)}
+            >
+              {showProblems ? '▾' : '▸'} {t('problemsDrawer')}: {state?.summary.error ?? 0}{' '}
+              {t('errorsShort')} · {state?.summary.warn ?? 0} {t('warnsShort')} ·{' '}
+              {state?.summary.info ?? 0} {t('infosShort')}
+            </button>
+            {defaultBudget && (
+              <span className="badge badge-mono">
+                {t('statEntries')} 상시: ~{defaultBudget.totalTokens} {t('approxTokens')}
+              </span>
+            )}
           </div>
-        ) : activeTab === 'health' ? (
-          <HealthTab
+          <div className="mono" style={{ color: 'var(--text-muted)' }}>
+            Git/Markdown SSOT · Minimal-diff Write-back
+          </div>
+        </footer>
+
+        {/* New Entry Modal */}
+        {state && showNewEntry && (
+          <NewEntryModal
             state={state}
-            outerScrollRef={mainViewportRef}
-            building={building}
-            onBuild={() => void triggerBuild()}
+            onClose={() => setShowNewEntry(false)}
+            onCreated={showToast}
           />
-        ) : activeTab === 'entries' ? (
-          <EntriesTab state={state} outerScrollRef={mainViewportRef} />
-        ) : (
-          <LiveLabTab state={state} outerScrollRef={mainViewportRef} />
         )}
 
-        {showBackToTop && (
-          <button
-            type="button"
-            className="btn btn-primary back-to-top"
-            onClick={scrollToTop}
-            aria-label="Back to top"
-          >
-            ↑ Top
-          </button>
+        {/* Toast feedback */}
+        {toast && (
+          <div className={`toast ${toast.isError ? 'toast-err' : ''}`} role="status">
+            {toast.text}
+          </div>
         )}
-      </main>
-    </div>
+      </div>
+    </I18nContext.Provider>
   );
 }
