@@ -707,7 +707,13 @@ export async function startStudioServer(
             cfg,
             systemPrompt,
             Array.isArray(body.messages) ? body.messages : [],
-            { cwd: targetDir },
+            {
+              cwd: targetDir,
+              postHistoryPrompt:
+                body.postHistoryPrompt !== undefined
+                  ? body.postHistoryPrompt
+                  : cfg.postHistoryPrompt,
+            },
           );
           if (cfg.provider === 'local-cli' && cfg.cliMode === 'direct-edit') {
             await refresh();

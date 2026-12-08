@@ -14,11 +14,13 @@
 
 ## Decision
 
-1. **계층형 커스텀 시스템 프롬프트 (설정 기본값 + 채팅 중 실시간 오버라이드)**:
-   - `~/.tome/ai-config.json`에 `customSystemPrompt`, `systemPromptMode` (`'append' | 'replace'`), `includeEditProtocol` (`boolean`, 기본 `true`)를 저장한다.
-   - `append` 모드: 기본 TOME 제작 어시스턴트 지침 뒤에 사용자 커스텀 프롬프트를 추가한다.
-   - `replace` 모드: 기본 페르소나 문구를 사용자 커스텀 프롬프트로 대체하되, `includeEditProtocol: true`이면 `<<<TOME_EDIT path="...">>>` 프로토콜을 자동 유지해 Diff 하이라이트 승인 게이트가 계속 동작하도록 한다.
-   - AI 채팅 패널(`AiChatPanel`)에 접이식 **"시스템 프롬프트"** 편집 영역을 두어 대화 중에도 즉시 방향을 수정하거나 프리셋/기본값 복원을 할 수 있고, 이 변경은 `/api/ai/chat` 요청의 `customSystemPrompt` / `systemPromptMode` / `includeEditProtocol`로 즉시 반영된다.
+1. **계층형 커스텀 시스템 프롬프트 + 통짜 편집 + Post(PHI) 프롬프트 (설정 기본값 + 채팅 중 실시간 오버라이드)**:
+   - `~/.tome/ai-config.json`에 `customSystemPrompt`, `systemPromptMode` (`'append' | 'prepend' | 'replace' | 'full-raw'`), `includeEditProtocol` (`boolean`, 기본 `true`), `postHistoryPrompt` (`string`)를 저장한다.
+   - `append` / `prepend` 모드: 기본 TOME 제작 어시스턴트 지침 뒤 또는 앞에 사용자 커스텀 프롬프트를 배치한다.
+   - `replace` 모드: 기본 페르소나 문구를 사용자 커스텀 프롬프트로 대체하되, `includeEditProtocol: true`이면 `<<<TOME_EDIT path="...">>>` 프로토콜을 자동 유지한다.
+   - `full-raw` (통짜 직접 편집) 모드: 사용자가 전체 시스템 프롬프트를 100% 원문 제어한다. `{{WORKSPACE_CONTEXT}}` 플레이스홀더를 포함하면 원하는 위치에 워크스페이스 컨텍스트가 치환되며, UI의 **"기본 통짜 프롬프트 불러오기"** 버튼으로 기본 전문을 즉시 복사해 수정할 수 있다.
+   - `postHistoryPrompt` (Post / PHI): 대화 히스토리 맨 끝(OpenAI 계열은 말미 `system` 메시지, Anthropic/Gemini 계열은 마지막 `user` 턴 말미, Local CLI는 `=== POST-HISTORY INSTRUCTIONS ===` 블록)에 주입해 긴 대화에서도 문체·규칙 준수력을 높인다.
+   - AI 채팅 패널(`AiChatPanel`)의 접이식 **"시스템 프롬프트"** 패널에서 대화 중에도 System / Post 프롬프트와 모드를 즉시 수정·저장할 수 있다.
 2. **`custom-endpoint` 프로바이더 및 전 프로바이더 공용 `customBodyJson` 추가**:
    - `baseUrl`을 전체 엔드포인트 URL 그대로 호출한다(경로 강제 조합 없음).
    - 페이로드 포맷 `customEndpointFormat`: `'openai' | 'anthropic' | 'gemini'` 선택 지원.

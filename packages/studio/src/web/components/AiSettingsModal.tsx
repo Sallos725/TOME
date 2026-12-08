@@ -80,10 +80,11 @@ export function AiSettingsModal({ onClose, onUpdated, onToast }: AiSettingsModal
   const [vertexSaJson, setVertexSaJson] = useState('');
   const [vertexSaFileName, setVertexSaFileName] = useState('');
 
-  // Custom System Prompt fields
+  // Custom System Prompt & Post-History Prompt fields
   const [customSystemPrompt, setCustomSystemPrompt] = useState('');
   const [systemPromptMode, setSystemPromptMode] = useState<SystemPromptMode>('append');
   const [includeEditProtocol, setIncludeEditProtocol] = useState(true);
+  const [postHistoryPrompt, setPostHistoryPrompt] = useState('');
 
   // Local Agent CLI fields
   const [cliPreset, setCliPreset] = useState<LocalCliPreset>('agy');
@@ -111,6 +112,7 @@ export function AiSettingsModal({ onClose, onUpdated, onToast }: AiSettingsModal
     setCustomSystemPrompt(cfg.customSystemPrompt);
     setSystemPromptMode(cfg.systemPromptMode);
     setIncludeEditProtocol(cfg.includeEditProtocol);
+    setPostHistoryPrompt(cfg.postHistoryPrompt ?? '');
     setCliPreset(cfg.cliPreset);
     setCliCommand(cfg.cliCommand);
     setCliArgs(cfg.cliArgs);
@@ -196,6 +198,7 @@ export function AiSettingsModal({ onClose, onUpdated, onToast }: AiSettingsModal
           customSystemPrompt,
           systemPromptMode,
           includeEditProtocol,
+          postHistoryPrompt,
           customEndpointFormat,
           customHeaders: parsedHeaders,
           clearCustomHeaders: opts.clearCustomHeaders,
@@ -827,21 +830,34 @@ export function AiSettingsModal({ onClose, onUpdated, onToast }: AiSettingsModal
             }}
           >
             <strong style={{ fontSize: 12.5 }}>🎛️ {t('aiSystemPromptSection')}</strong>
-            <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+            <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+              {systemPromptMode !== 'full-raw' && (
+                <button
+                  type="button"
+                  className="toggle-btn"
+                  aria-pressed={includeEditProtocol}
+                  onClick={() => setIncludeEditProtocol((v) => !v)}
+                >
+                  {t('aiEditProtocolToggle')}: {includeEditProtocol ? 'ON' : 'OFF'}
+                </button>
+              )}
               <button
                 type="button"
-                className="toggle-btn"
-                aria-pressed={includeEditProtocol}
-                onClick={() => setIncludeEditProtocol((v) => !v)}
+                className="btn btn-sm"
+                onClick={() => {
+                  setSystemPromptMode('full-raw');
+                  setCustomSystemPrompt(loaded?.defaultFullSystemPromptTemplate ?? '');
+                }}
               >
-                {t('aiEditProtocolToggle')}: {includeEditProtocol ? 'ON' : 'OFF'}
+                {t('aiLoadFullDefaultPromptBtn')}
               </button>
-              {customSystemPrompt && (
+              {(customSystemPrompt || postHistoryPrompt) && (
                 <button
                   type="button"
                   className="btn btn-sm"
                   onClick={() => {
                     setCustomSystemPrompt('');
+                    setPostHistoryPrompt('');
                     setSystemPromptMode('append');
                     setIncludeEditProtocol(true);
                   }}
@@ -860,17 +876,36 @@ export function AiSettingsModal({ onClose, onUpdated, onToast }: AiSettingsModal
               onChange={(e) => setSystemPromptMode(e.target.value as SystemPromptMode)}
             >
               <option value="append">{t('aiSystemPromptModeAppend')}</option>
+              <option value="prepend">{t('aiSystemPromptModePrepend')}</option>
               <option value="replace">{t('aiSystemPromptModeReplace')}</option>
+              <option value="full-raw">{t('aiSystemPromptModeFullRaw')}</option>
             </select>
           </div>
 
+          {systemPromptMode === 'full-raw' && (
+            <div style={{ fontSize: 11.5, color: '#bae6fd', marginBottom: 6 }}>
+              💡 {t('aiFullRawHint')}
+            </div>
+          )}
+
           <textarea
-            className="textarea"
-            style={{ minHeight: 84 }}
+            className="textarea mono"
+            style={{ minHeight: systemPromptMode === 'full-raw' ? 140 : 84, fontSize: 12 }}
             placeholder={t('aiSystemPromptPlaceholder')}
             value={customSystemPrompt}
             onChange={(e) => setCustomSystemPrompt(e.target.value)}
           />
+
+          <div className="field-group" style={{ marginTop: 10 }}>
+            <label className="field-label">{t('aiPostHistoryPromptLabel')}</label>
+            <textarea
+              className="textarea"
+              style={{ minHeight: 62, fontSize: 12 }}
+              placeholder={t('aiPostHistoryPromptPlaceholder')}
+              value={postHistoryPrompt}
+              onChange={(e) => setPostHistoryPrompt(e.target.value)}
+            />
+          </div>
         </div>
 
         {testResult && (

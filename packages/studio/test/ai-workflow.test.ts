@@ -216,6 +216,26 @@ build: { timestamp: fixed:0 }
     expect(replaced).toContain('You are a terse lore editor.');
     expect(replaced).not.toContain('<<<TOME_EDIT');
 
+    const prepended = buildAuthoringSystemPrompt('CTX', {
+      customSystemPrompt: 'TOP_RULE',
+      systemPromptMode: 'prepend',
+    });
+    expect(prepended.indexOf('TOP_RULE')).toBeLessThan(
+      prepended.indexOf('TOME AI Authoring Assistant'),
+    );
+
+    const fullRawWithCtx = buildAuthoringSystemPrompt('MY_WORKSPACE_MD', {
+      customSystemPrompt: 'RAW_HEADER\n{{WORKSPACE_CONTEXT}}\nRAW_FOOTER',
+      systemPromptMode: 'full-raw',
+    });
+    expect(fullRawWithCtx).toBe('RAW_HEADER\nMY_WORKSPACE_MD\nRAW_FOOTER');
+
+    const fullRawVerbatim = buildAuthoringSystemPrompt('IGNORED_CTX', {
+      customSystemPrompt: 'PURE_RAW_ONLY',
+      systemPromptMode: 'full-raw',
+    });
+    expect(fullRawVerbatim).toBe('PURE_RAW_ONLY');
+
     // 2. Vertex AI Service Account JSON parsing, masking, RS256 JWT signing & endpoint resolution
     const { publicKey, privateKey } = generateKeyPairSync('rsa', {
       modulusLength: 2048,
@@ -331,9 +351,12 @@ build: { timestamp: fixed:0 }
           reasoning_effort: 'high',
           provider: { order: ['Anthropic'] },
         }),
+        postHistoryPrompt: 'POST_PHI_GUARDRAIL',
       });
       expect(pubCustom.customHeaderKeys).toEqual(['X-Gateway-Token']);
       expect(pubCustom.customBodyJson).toContain('reasoning_effort');
+      expect(pubCustom.postHistoryPrompt).toBe('POST_PHI_GUARDRAIL');
+      expect(pubCustom.defaultFullSystemPromptTemplate).toContain('{{WORKSPACE_CONTEXT}}');
       expect(JSON.stringify(pubCustom)).not.toContain('gw-super-secret');
 
       const storedCustom = await loadAiStoredConfig();
@@ -347,6 +370,11 @@ build: { timestamp: fixed:0 }
       expect(receivedBody.reasoning_effort).toBe('high');
       expect(receivedBody.provider).toEqual({ order: ['Anthropic'] });
       expect(receivedBody.temperature).toBe(0.4);
+      const sentMsgs = receivedBody.messages as Array<{ role: string; content: string }>;
+      expect(sentMsgs[sentMsgs.length - 1]).toEqual({
+        role: 'system',
+        content: 'POST_PHI_GUARDRAIL',
+      });
     } finally {
       await new Promise<void>((r) => mockSrv.close(() => r()));
     }

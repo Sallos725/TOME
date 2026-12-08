@@ -82,10 +82,22 @@ export function buildAuthoringSystemPrompt(
   const mode: SystemPromptMode = options.systemPromptMode ?? 'append';
   const includeEditProtocol = options.includeEditProtocol ?? true;
 
+  if (mode === 'full-raw' && custom.length > 0) {
+    if (custom.includes('{{WORKSPACE_CONTEXT}}')) {
+      return custom.split('{{WORKSPACE_CONTEXT}}').join(contextMarkdown);
+    }
+    return custom;
+  }
+
   const sections: string[] = [];
 
   if (mode === 'replace' && custom.length > 0) {
     sections.push(custom);
+  } else if (mode === 'prepend') {
+    if (custom.length > 0) {
+      sections.push(custom);
+    }
+    sections.push(DEFAULT_AUTHORING_PERSONA);
   } else {
     sections.push(DEFAULT_AUTHORING_PERSONA);
     if (custom.length > 0) {
@@ -257,14 +269,19 @@ async function callOpenAiFormat(
   messages: AiChatMessage[],
   label: string,
   customBody: Record<string, unknown>,
+  postHistoryPrompt = '',
 ): Promise<AiChatCompletionResult> {
+  const apiMessages: Array<{ role: string; content: string }> = [
+    { role: 'system', content: systemPrompt },
+    ...messages.map((m) => ({ role: m.role, content: m.content })),
+  ];
+  if (postHistoryPrompt.trim()) {
+    apiMessages.push({ role: 'system', content: postHistoryPrompt.trim() });
+  }
   const baseBody: Record<string, unknown> = {
     model: cfg.model,
     temperature: cfg.temperature,
-    messages: [
-      { role: 'system', content: systemPrompt },
-      ...messages.map((m) => ({ role: m.role, content: m.content })),
-    ],
+    messages: apiMessages,
   };
   const finalBody = deepMergeJson(baseBody, customBody);
 
@@ -300,12 +317,26 @@ async function callAnthropicFormat(
   label: string,
   customBody: Record<string, unknown>,
   extraBody: Record<string, unknown> = {},
+  postHistoryPrompt = '',
 ): Promise<AiChatCompletionResult> {
+  const apiMessages = messages.map((m) => ({ role: m.role, content: m.content }));
+  const trimmedPost = postHistoryPrompt.trim();
+  if (trimmedPost) {
+    const last = apiMessages[apiMessages.length - 1];
+    if (last && last.role === 'user') {
+      last.content = `${last.content}\n\n[POST-HISTORY INSTRUCTIONS]\n${trimmedPost}`;
+    } else {
+      apiMessages.push({
+        role: 'user',
+        content: `[POST-HISTORY INSTRUCTIONS]\n${trimmedPost}`,
+      });
+    }
+  }
   const baseBody: Record<string, unknown> = {
     max_tokens: 4096,
     temperature: cfg.temperature,
     system: systemPrompt,
-    messages: messages.map((m) => ({ role: m.role, content: m.content })),
+    messages: apiMessages,
     ...extraBody,
   };
   if (!('anthropic_version' in extraBody)) {
@@ -348,7 +379,24 @@ async function callGeminiFormat(
   messages: AiChatMessage[],
   label: string,
   customBody: Record<string, unknown>,
+  postHistoryPrompt = '',
 ): Promise<AiChatCompletionResult> {
+  const contents = messages.map((m) => ({
+    role: m.role === 'assistant' ? 'model' : 'user',
+    parts: [{ text: m.content }],
+  }));
+  const trimmedPost = postHistoryPrompt.trim();
+  if (trimmedPost) {
+    const last = contents[contents.length - 1];
+    if (last && last.role === 'user') {
+      last.parts.push({ text: `\n\n[POST-HISTORY INSTRUCTIONS]\n${trimmedPost}` });
+    } else {
+      contents.push({
+        role: 'user',
+        parts: [{ text: `[POST-HISTORY INSTRUCTIONS]\n${trimmedPost}` }],
+      });
+    }
+  }
   const baseBody: Record<string, unknown> = {
     systemInstruction: {
       parts: [{ text: systemPrompt }],
@@ -356,10 +404,7 @@ async function callGeminiFormat(
     generationConfig: {
       temperature: cfg.temperature,
     },
-    contents: messages.map((m) => ({
-      role: m.role === 'assistant' ? 'model' : 'user',
-      parts: [{ text: m.content }],
-    })),
+    contents,
   };
   const finalBody = deepMergeJson(baseBody, customBody);
 
@@ -390,6 +435,7 @@ async function callGeminiFormat(
 
 export interface AiRuntimeContext {
   cwd?: string;
+  postHistoryPrompt?: string;
 }
 
 export interface DetectedAgentCli {
@@ -541,17 +587,25 @@ export async function detectInstalledAgentClis(): Promise<DetectedAgentCli[]> {
   );
 }
 
-function formatLocalCliStdinPrompt(systemPrompt: string, messages: AiChatMessage[]): string {
+function formatLocalCliStdinPrompt(
+  systemPrompt: string,
+  messages: AiChatMessage[],
+  postHistoryPrompt = '',
+): string {
   const transcript = messages
     .map((m) => `${m.role === 'assistant' ? 'Assistant' : 'User'}:\n${m.content}`)
     .join('\n\n');
-  return [
+  const sections = [
     '=== SYSTEM INSTRUCTIONS ===',
     systemPrompt,
     '',
     '=== CONVERSATION ===',
     transcript,
-  ].join('\n');
+  ];
+  if (postHistoryPrompt.trim()) {
+    sections.push('', '=== POST-HISTORY INSTRUCTIONS ===', postHistoryPrompt.trim());
+  }
+  return sections.join('\n');
 }
 
 async function callLocalCliProvider(
@@ -561,7 +615,8 @@ async function callLocalCliProvider(
   runtime?: AiRuntimeContext,
 ): Promise<AiChatCompletionResult> {
   const { command, args } = buildLocalCliInvocation(cfg);
-  const stdinText = formatLocalCliStdinPrompt(systemPrompt, messages);
+  const postPrompt = runtime?.postHistoryPrompt ?? cfg.postHistoryPrompt ?? '';
+  const stdinText = formatLocalCliStdinPrompt(systemPrompt, messages, postPrompt);
   const timeoutMs = Math.max(10, Math.min(600, cfg.cliTimeoutSec || 180)) * 1000;
   const maxBytes = 4 * 1024 * 1024;
 
@@ -648,6 +703,7 @@ export async function callAiProvider(
 
   const baseUrl = cfg.baseUrl.replace(/\/+$/, '');
   const customBody = parseCustomBodyJson(cfg.customBodyJson ?? '');
+  const postPrompt = runtime?.postHistoryPrompt ?? cfg.postHistoryPrompt ?? '';
 
   if (cfg.provider === 'openai-compatible') {
     const headers: Record<string, string> = {
@@ -664,6 +720,7 @@ export async function callAiProvider(
       messages,
       'OpenAI-compatible API',
       customBody,
+      postPrompt,
     );
   }
 
@@ -683,6 +740,8 @@ export async function callAiProvider(
       messages,
       'Anthropic API',
       customBody,
+      {},
+      postPrompt,
     );
   }
 
@@ -699,6 +758,7 @@ export async function callAiProvider(
       messages,
       'Gemini API',
       customBody,
+      postPrompt,
     );
   }
 
@@ -728,6 +788,8 @@ export async function callAiProvider(
         messages,
         'Custom Endpoint (Anthropic)',
         customBody,
+        {},
+        postPrompt,
       );
     }
     if (fmt === 'gemini') {
@@ -744,6 +806,7 @@ export async function callAiProvider(
         messages,
         'Custom Endpoint (Gemini)',
         customBody,
+        postPrompt,
       );
     }
     if (key && !headers.Authorization) {
@@ -757,6 +820,7 @@ export async function callAiProvider(
       messages,
       'Custom Endpoint (OpenAI)',
       customBody,
+      postPrompt,
     );
   }
 
@@ -800,6 +864,7 @@ export async function callAiProvider(
       'Vertex AI (Claude)',
       customBody,
       { anthropic_version: 'vertex-2023-10-16' },
+      postPrompt,
     );
   }
 
@@ -811,6 +876,7 @@ export async function callAiProvider(
     messages,
     'Vertex AI (Gemini)',
     customBody,
+    postPrompt,
   );
 }
 

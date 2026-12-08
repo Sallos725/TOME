@@ -11,7 +11,7 @@ export type AiProviderKind =
   | 'local-cli';
 
 export type CustomEndpointFormat = 'openai' | 'anthropic' | 'gemini';
-export type SystemPromptMode = 'append' | 'replace';
+export type SystemPromptMode = 'append' | 'prepend' | 'replace' | 'full-raw';
 export type VertexAuthMode = 'service-account' | 'api-key';
 export type LocalCliPreset = 'agy' | 'claude' | 'codex' | 'gemini' | 'custom';
 export type LocalCliMode = 'propose-only' | 'direct-edit';
@@ -34,6 +34,7 @@ export interface AiStoredConfig {
   customSystemPrompt: string;
   systemPromptMode: SystemPromptMode;
   includeEditProtocol: boolean;
+  postHistoryPrompt: string;
   customEndpointFormat: CustomEndpointFormat;
   customHeaders: Record<string, string>;
   customBodyJson: string;
@@ -59,6 +60,8 @@ export interface AiPublicConfig {
   customSystemPrompt: string;
   systemPromptMode: SystemPromptMode;
   includeEditProtocol: boolean;
+  postHistoryPrompt: string;
+  defaultFullSystemPromptTemplate: string;
   customEndpointFormat: CustomEndpointFormat;
   customHeaderKeys: string[];
   customBodyJson: string;
@@ -86,6 +89,7 @@ export interface AiConfigUpdateInput {
   customSystemPrompt?: string;
   systemPromptMode?: SystemPromptMode;
   includeEditProtocol?: boolean;
+  postHistoryPrompt?: string;
   customEndpointFormat?: CustomEndpointFormat;
   /** Pass headers map to replace stored custom headers, or clearCustomHeaders: true */
   customHeaders?: Record<string, string>;
@@ -156,8 +160,28 @@ function normalizeEndpointFormat(
 }
 
 function normalizePromptMode(v: unknown, fallback: SystemPromptMode = 'append'): SystemPromptMode {
-  return v === 'append' || v === 'replace' ? v : fallback;
+  return v === 'append' || v === 'prepend' || v === 'replace' || v === 'full-raw' ? v : fallback;
 }
+
+export const DEFAULT_FULL_SYSTEM_PROMPT_TEMPLATE = [
+  'You are TOME AI Authoring Assistant helping build and refine a Git-native RisuAI character card / lorebook / module repository.',
+  'Follow every rule in the provided AGENTS.md, skills.md, ADRs, and World SSOT documents.',
+  'Respond in Korean unless the user asks in another language.',
+  '',
+  'CRITICAL EDIT PROTOCOL:',
+  'When proposing file modifications or new files, ALWAYS explain what you changed concisely and then output each proposed file using this exact delimiter format (with the complete updated file content inside):',
+  '<<<TOME_EDIT path="relative/path/to/file.md">>>',
+  '...complete file content...',
+  '<<<END_TOME_EDIT>>>',
+  '',
+  'Rules for edits:',
+  '- Never include API keys or secrets.',
+  '- Keep edits minimal and preserve unrelated blocks/comments/formatting.',
+  '- Follow RisuAI CBS ({{#when}}...{{/when}}), lorebook decorators (@@ at top of body), and JS RegExp (`flag` singular) rules strictly.',
+  '',
+  '=== WORKSPACE CONTEXT ===',
+  '{{WORKSPACE_CONTEXT}}',
+].join('\n');
 
 function normalizeVertexAuthMode(
   v: unknown,
@@ -292,6 +316,8 @@ export async function loadAiStoredConfig(): Promise<AiStoredConfig> {
       systemPromptMode: normalizePromptMode(parsed.systemPromptMode, 'append'),
       includeEditProtocol:
         typeof parsed.includeEditProtocol === 'boolean' ? parsed.includeEditProtocol : true,
+      postHistoryPrompt:
+        typeof parsed.postHistoryPrompt === 'string' ? parsed.postHistoryPrompt : '',
       customEndpointFormat: normalizeEndpointFormat(parsed.customEndpointFormat, 'openai'),
       customHeaders: sanitizeHeaders(parsed.customHeaders),
       customBodyJson: typeof parsed.customBodyJson === 'string' ? parsed.customBodyJson : '',
@@ -332,6 +358,7 @@ export async function loadAiStoredConfig(): Promise<AiStoredConfig> {
       customSystemPrompt: '',
       systemPromptMode: 'append',
       includeEditProtocol: true,
+      postHistoryPrompt: '',
       customEndpointFormat: 'openai',
       customHeaders: {},
       customBodyJson: '',
@@ -373,6 +400,8 @@ export function toPublicAiConfig(cfg: AiStoredConfig): AiPublicConfig {
     customSystemPrompt: cfg.customSystemPrompt,
     systemPromptMode: cfg.systemPromptMode,
     includeEditProtocol: cfg.includeEditProtocol,
+    postHistoryPrompt: cfg.postHistoryPrompt,
+    defaultFullSystemPromptTemplate: DEFAULT_FULL_SYSTEM_PROMPT_TEMPLATE,
     customEndpointFormat: cfg.customEndpointFormat,
     customHeaderKeys: Object.keys(cfg.customHeaders),
     customBodyJson: cfg.customBodyJson,
@@ -477,6 +506,10 @@ export async function saveAiConfig(input: AiConfigUpdateInput): Promise<AiPublic
       typeof input.includeEditProtocol === 'boolean'
         ? input.includeEditProtocol
         : existing.includeEditProtocol,
+    postHistoryPrompt:
+      input.postHistoryPrompt !== undefined
+        ? input.postHistoryPrompt
+        : existing.postHistoryPrompt,
     customEndpointFormat: normalizeEndpointFormat(
       input.customEndpointFormat,
       existing.customEndpointFormat,
