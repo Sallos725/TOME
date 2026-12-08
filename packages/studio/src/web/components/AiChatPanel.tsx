@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import type { SystemPromptMode } from '../../server/ai-config.js';
 import type {
   AiChatResponse,
   AiPublicConfig,
@@ -46,6 +47,56 @@ export function AiChatPanel({
   const [input, setInput] = useState('');
   const [sending, setSending] = useState(false);
   const [applyingId, setApplyingId] = useState<number | null>(null);
+  const [showPromptEditor, setShowPromptEditor] = useState(false);
+  const [customSystemPrompt, setCustomSystemPrompt] = useState(
+    aiConfig?.customSystemPrompt ?? '',
+  );
+  const [systemPromptMode, setSystemPromptMode] = useState<SystemPromptMode>(
+    aiConfig?.systemPromptMode ?? 'append',
+  );
+  const [includeEditProtocol, setIncludeEditProtocol] = useState(
+    aiConfig?.includeEditProtocol ?? true,
+  );
+  const [postHistoryPrompt, setPostHistoryPrompt] = useState(
+    aiConfig?.postHistoryPrompt ?? '',
+  );
+  const [savingPrompt, setSavingPrompt] = useState(false);
+
+  useEffect(() => {
+    if (!aiConfig) return;
+    setCustomSystemPrompt(aiConfig.customSystemPrompt);
+    setSystemPromptMode(aiConfig.systemPromptMode);
+    setIncludeEditProtocol(aiConfig.includeEditProtocol);
+    setPostHistoryPrompt(aiConfig.postHistoryPrompt ?? '');
+  }, [
+    aiConfig?.customSystemPrompt,
+    aiConfig?.systemPromptMode,
+    aiConfig?.includeEditProtocol,
+    aiConfig?.postHistoryPrompt,
+  ]);
+
+  const handleSavePromptAsDefault = async () => {
+    setSavingPrompt(true);
+    try {
+      const resp = await fetch('/api/ai/config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          customSystemPrompt,
+          systemPromptMode,
+          includeEditProtocol,
+          postHistoryPrompt,
+        }),
+      });
+      if (resp.ok) {
+        onToast('커스텀 시스템 프롬프트를 기본 설정(~/.tome/ai-config.json)에 저장했습니다');
+      } else {
+        onToast('시스템 프롬프트 저장에 실패했습니다', true);
+      }
+    } finally {
+      setSavingPrompt(false);
+    }
+  };
 
   const [ctxFlags, setCtxFlags] = useState({
     agents: true,
@@ -94,6 +145,10 @@ export function AiChatPanel({
           includeAdrs: ctxFlags.adrs,
           includeWorld: ctxFlags.world,
           activeFilePath: ctxFlags.activeFile ? activeFilePath : undefined,
+          customSystemPrompt,
+          systemPromptMode,
+          includeEditProtocol,
+          postHistoryPrompt,
         }),
       });
       const data = (await resp.json()) as AiChatResponse & { error?: string };
@@ -177,16 +232,27 @@ export function AiChatPanel({
         <div style={{ minWidth: 0, fontSize: 11.5 }}>
           {aiConfig ? (
             <span className="mono">
-              {aiConfig.provider} · {aiConfig.model}{' '}
-              <span className={`badge ${aiConfig.hasApiKey ? 'badge-ok' : 'badge-warn'}`}>
-                {aiConfig.hasApiKey ? t('aiKeySaved') : t('aiKeyMissing')}
+              {aiConfig.provider === 'local-cli'
+                ? `CLI: ${aiConfig.cliCommand || aiConfig.cliPreset}${aiConfig.model ? ` (${aiConfig.model})` : ''}`
+                : `${aiConfig.provider} · ${aiConfig.model}`}{' '}
+              <span className={`badge ${aiConfig.hasCredentials ? 'badge-ok' : 'badge-warn'}`}>
+                {aiConfig.hasCredentials ? t('aiConnectedBadge') : t('aiKeyMissing')}
               </span>
             </span>
           ) : (
             <span>...</span>
           )}
         </div>
-        <div style={{ display: 'flex', gap: 5 }}>
+        <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            className="toggle-btn"
+            aria-pressed={showPromptEditor}
+            onClick={() => setShowPromptEditor((v) => !v)}
+          >
+            {t('aiSystemPromptToggle')}: {showPromptEditor ? 'ON' : 'OFF'}
+            {customSystemPrompt.trim() || postHistoryPrompt.trim() ? ' ●' : ''}
+          </button>
           <button type="button" className="btn btn-sm" onClick={onOpenSettings}>
             {t('aiApiBtn')}
           </button>
@@ -197,6 +263,136 @@ export function AiChatPanel({
           )}
         </div>
       </div>
+
+      {/* Collapsible Live Custom System Prompt Drawer */}
+      {showPromptEditor && (
+        <div
+          style={{
+            marginBottom: 8,
+            padding: 8,
+            background: 'var(--bg)',
+            border: '1px solid var(--accent)',
+            borderRadius: 6,
+          }}
+        >
+          <div
+            style={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              gap: 6,
+              flexWrap: 'wrap',
+              marginBottom: 6,
+            }}
+          >
+            <select
+              className="select"
+              style={{ fontSize: 11.5, padding: '3px 6px' }}
+              value={systemPromptMode}
+              onChange={(e) => setSystemPromptMode(e.target.value as SystemPromptMode)}
+            >
+              <option value="append">{t('aiSystemPromptModeAppend')}</option>
+              <option value="prepend">{t('aiSystemPromptModePrepend')}</option>
+              <option value="replace">{t('aiSystemPromptModeReplace')}</option>
+              <option value="full-raw">{t('aiSystemPromptModeFullRaw')}</option>
+            </select>
+            {systemPromptMode !== 'full-raw' && (
+              <button
+                type="button"
+                className="toggle-btn"
+                aria-pressed={includeEditProtocol}
+                onClick={() => setIncludeEditProtocol((v) => !v)}
+              >
+                {t('aiEditProtocolToggle')}: {includeEditProtocol ? 'ON' : 'OFF'}
+              </button>
+            )}
+          </div>
+
+          <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', marginBottom: 6 }}>
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() => {
+                setSystemPromptMode('full-raw');
+                setCustomSystemPrompt(aiConfig?.defaultFullSystemPromptTemplate ?? '');
+              }}
+            >
+              {t('aiLoadFullDefaultPromptBtn')}
+            </button>
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() =>
+                setCustomSystemPrompt(
+                  '세계관 설정집(world/)과 캐릭터 성격 일관성을 최우선으로 유지하고, 문어체·서사 밀도를 높여 작성하라.',
+                )
+              }
+            >
+              세계관·서사 집중
+            </button>
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() =>
+                setCustomSystemPrompt(
+                  'RisuAI CBS({{#when}}), 로어북 데코레이터(@@), JS RegExp(flag 단수형), 토큰 예산 최적화 관점에서 엄격히 검수하고 최소 diff만 제안하라.',
+                )
+              }
+            >
+              CBS·정규식 검수
+            </button>
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() => {
+                setCustomSystemPrompt('');
+                setPostHistoryPrompt('');
+                setSystemPromptMode('append');
+                setIncludeEditProtocol(true);
+              }}
+            >
+              {t('aiResetPromptBtn')}
+            </button>
+          </div>
+
+          {systemPromptMode === 'full-raw' && (
+            <div style={{ fontSize: 11, color: '#bae6fd', marginBottom: 5 }}>
+              💡 {t('aiFullRawHint')}
+            </div>
+          )}
+
+          <textarea
+            className="textarea mono"
+            style={{ minHeight: systemPromptMode === 'full-raw' ? 120 : 72, fontSize: 12 }}
+            placeholder={t('aiSystemPromptPlaceholder')}
+            value={customSystemPrompt}
+            onChange={(e) => setCustomSystemPrompt(e.target.value)}
+          />
+
+          <div className="field-group" style={{ marginTop: 6 }}>
+            <label className="field-label" style={{ fontSize: 11 }}>
+              {t('aiPostHistoryPromptLabel')}
+            </label>
+            <textarea
+              className="textarea"
+              style={{ minHeight: 50, fontSize: 12 }}
+              placeholder={t('aiPostHistoryPromptPlaceholder')}
+              value={postHistoryPrompt}
+              onChange={(e) => setPostHistoryPrompt(e.target.value)}
+            />
+          </div>
+          <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 6 }}>
+            <button
+              type="button"
+              className="btn btn-sm"
+              disabled={savingPrompt}
+              onClick={() => void handleSavePromptAsDefault()}
+            >
+              {savingPrompt ? t('saving') : t('aiSavePromptDefaultBtn')}
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Context checkboxes with Select All */}
       <div
@@ -262,7 +458,7 @@ export function AiChatPanel({
       <div className="chat-thread">
         {thread.length === 0 && (
           <div style={{ padding: 10, color: 'var(--text-muted)', fontSize: 12 }}>
-            {aiConfig?.hasApiKey ? (
+            {aiConfig?.hasCredentials ? (
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
                 <button
                   type="button"

@@ -29,6 +29,7 @@ export async function readStudioWorkspaceSnapshot(
 
   const inputAbsolutePaths = new Set<string>([manifestAbs]);
   const files: Record<string, string> = {};
+  const binaryFiles: Record<string, Uint8Array> = {};
   const resolvedGlobs: Record<string, string[]> = {};
   const missingInputs: NonNullable<WorkspaceSnapshot['missingInputs']> = [];
 
@@ -74,8 +75,15 @@ export async function readStudioWorkspaceSnapshot(
       }
 
       for (const rel of sorted) {
-        if (rel in files) continue;
         const absFile = path.resolve(absTarget, rel);
+        if (spec.binary) {
+          if (rel in binaryFiles) continue;
+          const buf = await readFile(absFile);
+          binaryFiles[rel] = new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
+          inputAbsolutePaths.add(absFile);
+          continue;
+        }
+        if (rel in files) continue;
         files[rel] = await readFile(absFile, 'utf8');
         inputAbsolutePaths.add(absFile);
       }
@@ -88,6 +96,7 @@ export async function readStudioWorkspaceSnapshot(
       manifestPath: 'bot.yaml',
       manifestRaw,
       files,
+      binaryFiles,
       resolvedGlobs,
       missingInputs,
     },
@@ -181,7 +190,11 @@ export async function publishStudioArtifacts(
       const tmpPath = path.join(absOut, `.tome-tmp-${runToken}-${i}-${art.filename}`);
       const destPath = path.join(absOut, art.filename);
       try {
-        await writeFile(tmpPath, art.content, 'utf8');
+        if (typeof art.content === 'string') {
+          await writeFile(tmpPath, art.content, 'utf8');
+        } else {
+          await writeFile(tmpPath, art.content);
+        }
         staged.push({ tmpPath, destPath });
       } catch (err) {
         for (const s of staged) await unlink(s.tmpPath).catch(() => {});

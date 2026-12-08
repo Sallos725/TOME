@@ -252,17 +252,41 @@ export interface BudgetManifestSpec {
   scenarios?: BudgetScenarioSpec[];
 }
 
+export interface ModuleManifestSpec {
+  name: string;
+  description?: TextSourceSpec;
+  namespace?: string;
+  icon?: string;
+  lowLevelAccess?: boolean;
+  hideIcon?: boolean;
+  toggles?: string | TogglesSpec;
+  style?: StyleSpec;
+  backgroundEmbedding?: TextSourceSpec;
+}
+
+export interface AssetsManifestSpec {
+  icon?: string;
+  files?: string | string[];
+  sort?: 'path' | 'name';
+  nameMode?: 'stem' | 'filename';
+}
+
 export interface OutputsManifestSpec {
   card?: string;
   lorebook?: string;
   regex?: string;
+  charx?: string | boolean;
+  moduleCharx?: string | boolean;
+  risum?: string | boolean;
 }
 
 export interface Manifest {
   schemaVersion: 1;
-  kind: 'card';
+  kind: 'card' | 'module';
   id: string;
   card: CardManifestSpec;
+  module?: ModuleManifestSpec;
+  assets?: AssetsManifestSpec;
   folders: FolderManifestSpec[];
   sources: SourceManifestSpec[];
   transforms?: {
@@ -387,9 +411,28 @@ export interface CardIR {
   lorePlus: boolean;
 }
 
+export interface AssetIR {
+  kind: 'icon' | 'asset';
+  name: string;
+  ext: string;
+  relPath: string;
+  bytes: Uint8Array;
+}
+
+export interface ModuleIR {
+  name: string;
+  description: string;
+  namespace: string;
+  lowLevelAccess: boolean;
+  hideIcon: boolean;
+  backgroundEmbedding: string;
+  customModuleToggle: string;
+}
+
 export interface BotIR {
   manifest: Manifest;
   card: CardIR;
+  module?: ModuleIR;
   toggles: ToggleDef[];
   lorebook: {
     settings?: LorebookSettingsSpec;
@@ -398,7 +441,7 @@ export interface BotIR {
   };
   regex: RegexScriptIR[];
   triggers: TriggerIR[];
-  assets: unknown[];
+  assets: AssetIR[];
   passthrough: PassthroughSpec;
   diagnostics: InternalDiagnostic[];
 }
@@ -411,11 +454,14 @@ export interface SnapshotInputSpec {
     | 'style'
     | 'script'
     | 'luaTrigger'
-    | 'singleFile';
+    | 'singleFile'
+    | 'assetIcon'
+    | 'asset';
   patterns: string[];
   sort: 'path' | 'name';
   manifestSpan: SourceSpan;
   fieldPath: string;
+  binary?: boolean;
 }
 
 export interface WorkspaceSnapshot {
@@ -425,6 +471,8 @@ export interface WorkspaceSnapshot {
   manifestRaw: string;
   /** Map of manifest-relative forward-slash path -> UTF-8 text */
   files: Record<string, string>;
+  /** Map of manifest-relative forward-slash path -> raw binary bytes (for assets) */
+  binaryFiles?: Record<string, Uint8Array>;
   /** Resolved file list per input spec id (in adapter-sorted, deduplicated order). */
   resolvedGlobs?: Record<string, string[]>;
   /** Missing configured inputs detected by the adapter (mapped to project errors). */
@@ -443,9 +491,10 @@ export interface Tokenizer {
 }
 
 export interface ArtifactFile {
-  kind: 'card' | 'lorebook' | 'regex';
+  kind: 'card' | 'lorebook' | 'regex' | 'charx' | 'module-charx' | 'risum';
   filename: string;
-  content: string;
+  content: string | Uint8Array;
+  binary?: boolean;
 }
 
 export interface ProbeMessage {
@@ -491,6 +540,9 @@ export interface CompileOptions {
   timestamp?: number;
   timestampWarning?: string;
   tokenizer?: Tokenizer;
+  includeCharx?: boolean;
+  includeModuleCharx?: boolean;
+  includeRisum?: boolean;
 }
 
 export interface CompileResult {
@@ -499,5 +551,12 @@ export interface CompileResult {
   summary: { error: number; warn: number; info: number };
   hasErrors: boolean;
   artifacts: ArtifactFile[] | null;
-  outputFilenames: { card: string; lorebook: string; regex: string } | null;
+  outputFilenames: {
+    card: string;
+    lorebook: string;
+    regex: string;
+    charx?: string;
+    moduleCharx?: string;
+    risum?: string;
+  } | null;
 }

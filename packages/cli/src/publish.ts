@@ -72,7 +72,11 @@ export async function publishArtifactsAtomically(
       const tmpPath = path.join(absOut, `.tome-tmp-${runToken}-${i}-${art.filename}`);
       const destPath = path.join(absOut, art.filename);
       try {
-        await writeFile(tmpPath, art.content, 'utf8');
+        if (typeof art.content === 'string') {
+          await writeFile(tmpPath, art.content, 'utf8');
+        } else {
+          await writeFile(tmpPath, art.content);
+        }
         staged.push({ tmpPath, destPath, filename: art.filename });
       } catch (err) {
         // Staging failed: clean up staged temps, leave previous destination files intact

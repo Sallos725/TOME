@@ -11,6 +11,7 @@ import {
   type Provenance,
 } from '@tome/core';
 import { publishArtifactsAtomically } from './publish.js';
+import { runMcpStdioServer } from './mcp.js';
 import {
   loadWorkspaceSnapshot,
   OperationalError,
@@ -57,7 +58,16 @@ interface ParsedArgs {
 }
 
 const VALUE_FLAGS = new Set(['--target', '--out', '--input', '--seed', '--port', '--host']);
-const BOOLEAN_FLAGS = new Set(['--json', '--help', '-h', '--version', '-v']);
+const BOOLEAN_FLAGS = new Set([
+  '--json',
+  '--help',
+  '-h',
+  '--version',
+  '-v',
+  '--charx',
+  '--module-charx',
+  '--risum',
+]);
 
 function parseCliArgs(argv: string[]): ParsedArgs {
   const flags: Record<string, string | boolean> = {};
@@ -105,8 +115,9 @@ function printUsage(stdout: (s: string) => void): void {
       '  tome check [--json] [--target <dir>]',
       '  tome explain <id-or-title> [--target <dir>]',
       '  tome probe (<message> | --input <file>) [--seed <int>] [--target <dir>]',
-      '  tome build [--out <dir>] [--target <dir>]',
+      '  tome build [--out <dir>] [--charx] [--module-charx] [--risum] [--target <dir>]',
       '  tome studio [--port <port>] [--host <host>] [--out <dir>] [--target <dir>]',
+      '  tome mcp [--target <dir>]',
       '',
     ].join('\n'),
   );
@@ -333,6 +344,9 @@ export async function runCli(argv: string[], io?: Partial<CliIo>): Promise<numbe
         const compiled = compileProject(loaded.snapshot, {
           timestamp: ts.timestamp,
           timestampWarning: ts.warning,
+          includeCharx: Boolean(parsed.flags['--charx']),
+          includeModuleCharx: Boolean(parsed.flags['--module-charx']),
+          includeRisum: Boolean(parsed.flags['--risum']),
         });
 
         if (compiled.hasErrors || !compiled.artifacts) {
@@ -423,6 +437,16 @@ export async function runCli(argv: string[], io?: Partial<CliIo>): Promise<numbe
         return 0;
       }
 
+      case 'mcp': {
+        if (parsed.positionals.length > 0) {
+          throw new OperationalError(
+            `Unexpected arguments for "mcp": ${parsed.positionals.join(' ')}`,
+          );
+        }
+        await runMcpStdioServer(targetDir, TOME_CLI_VERSION);
+        return 0;
+      }
+
       default:
         throw new OperationalError(`Unknown command "${parsed.command}"`);
     }
@@ -438,3 +462,4 @@ export async function runCli(argv: string[], io?: Partial<CliIo>): Promise<numbe
 
 export { loadWorkspaceSnapshot, OperationalError, resolveBuildTimestamp } from './workspace.js';
 export { publishArtifactsAtomically } from './publish.js';
+export { createMcpHandler, runMcpStdioServer } from './mcp.js';

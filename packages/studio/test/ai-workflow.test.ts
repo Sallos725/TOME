@@ -1,11 +1,22 @@
+import { generateKeyPairSync, createVerify } from 'node:crypto';
+import { createServer as createHttpServer } from 'node:http';
 import { existsSync } from 'node:fs';
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
+  buildAuthoringSystemPrompt,
+  buildLocalCliInvocation,
+  buildVertexJwtAssertion,
+  callAiProvider,
   computeLineDiff,
+  deepMergeJson,
+  loadAiStoredConfig,
+  parseCliArgString,
   parseProposedEdits,
+  resolveVertexEndpointUrl,
+  saveAiConfig,
   startStudioServer,
   type RunningStudioServer,
 } from '../src/server/index.js';
@@ -183,5 +194,278 @@ build: { timestamp: fixed:0 }
     expect(changesJson.changes[0]!.source).toBe('ai');
     expect(changesJson.changes[0]!.summary).toBe('AI 등대 설명 보강');
     expect(changesJson.changes[0]!.files[0]!.addedCount).toBeGreaterThan(0);
+  });
+
+  it('supports custom system prompts (append/replace/edit-protocol toggle), custom-endpoint, and Vertex AI Service Account JSON', async () => {
+    // 1. Custom system prompt modes
+    const appended = buildAuthoringSystemPrompt('CTX', {
+      customSystemPrompt: '느와르 문체로만 답해.',
+      systemPromptMode: 'append',
+      includeEditProtocol: true,
+    });
+    expect(appended).toContain('TOME AI Authoring Assistant');
+    expect(appended).toContain('느와르 문체로만 답해.');
+    expect(appended).toContain('<<<TOME_EDIT');
+
+    const replaced = buildAuthoringSystemPrompt('CTX', {
+      customSystemPrompt: 'You are a terse lore editor.',
+      systemPromptMode: 'replace',
+      includeEditProtocol: false,
+    });
+    expect(replaced).not.toContain('TOME AI Authoring Assistant');
+    expect(replaced).toContain('You are a terse lore editor.');
+    expect(replaced).not.toContain('<<<TOME_EDIT');
+
+    const prepended = buildAuthoringSystemPrompt('CTX', {
+      customSystemPrompt: 'TOP_RULE',
+      systemPromptMode: 'prepend',
+    });
+    expect(prepended.indexOf('TOP_RULE')).toBeLessThan(
+      prepended.indexOf('TOME AI Authoring Assistant'),
+    );
+
+    const fullRawWithCtx = buildAuthoringSystemPrompt('MY_WORKSPACE_MD', {
+      customSystemPrompt: 'RAW_HEADER\n{{WORKSPACE_CONTEXT}}\nRAW_FOOTER',
+      systemPromptMode: 'full-raw',
+    });
+    expect(fullRawWithCtx).toBe('RAW_HEADER\nMY_WORKSPACE_MD\nRAW_FOOTER');
+
+    const fullRawVerbatim = buildAuthoringSystemPrompt('IGNORED_CTX', {
+      customSystemPrompt: 'PURE_RAW_ONLY',
+      systemPromptMode: 'full-raw',
+    });
+    expect(fullRawVerbatim).toBe('PURE_RAW_ONLY');
+
+    // 2. Vertex AI Service Account JSON parsing, masking, RS256 JWT signing & endpoint resolution
+    const { publicKey, privateKey } = generateKeyPairSync('rsa', {
+      modulusLength: 2048,
+      publicKeyEncoding: { type: 'spki', format: 'pem' },
+      privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
+    });
+
+    const saJson = JSON.stringify({
+      type: 'service_account',
+      project_id: 'tome-test-proj',
+      private_key_id: 'kid-123',
+      private_key: privateKey,
+      client_email: 'tome-bot@tome-test-proj.iam.gserviceaccount.com',
+      token_uri: 'https://oauth2.googleapis.com/token',
+    });
+
+    const pubVertex = await saveAiConfig({
+      provider: 'vertex-ai',
+      model: 'gemini-2.5-pro',
+      vertexLocation: 'global',
+      vertexAuthMode: 'service-account',
+      vertexServiceAccountJson: saJson,
+      customSystemPrompt: '세계관 일관성을 최우선으로 유지하라.',
+    });
+
+    // Secret isolation: private_key MUST NOT leak in public config
+    expect(pubVertex.hasVertexServiceAccount).toBe(true);
+    expect(pubVertex.hasCredentials).toBe(true);
+    expect(pubVertex.vertexProjectId).toBe('tome-test-proj');
+    expect(pubVertex.vertexClientEmail).toBe('tome-bot@tome-test-proj.iam.gserviceaccount.com');
+    expect(JSON.stringify(pubVertex)).not.toContain('PRIVATE KEY');
+
+    const stored = await loadAiStoredConfig();
+    const jwt = buildVertexJwtAssertion(stored.vertexServiceAccount!, 1700000000);
+    const [hdr, pay, sig] = jwt.split('.');
+    expect(hdr && pay && sig).toBeTruthy();
+    const verifier = createVerify('RSA-SHA256');
+    verifier.update(`${hdr}.${pay}`);
+    verifier.end();
+    expect(verifier.verify(publicKey, Buffer.from(sig!, 'base64url'))).toBe(true);
+
+    expect(resolveVertexEndpointUrl(stored)).toEqual({
+      url: 'https://aiplatform.googleapis.com/v1/projects/tome-test-proj/locations/global/publishers/google/models/gemini-2.5-pro:generateContent',
+      style: 'gemini',
+    });
+    expect(
+      resolveVertexEndpointUrl({
+        ...stored,
+        vertexLocation: 'us-east5',
+        model: 'claude-sonnet-4@20250514',
+      }),
+    ).toEqual({
+      url: 'https://us-east5-aiplatform.googleapis.com/v1/projects/tome-test-proj/locations/us-east5/publishers/anthropic/models/claude-sonnet-4@20250514:rawPredict',
+      style: 'anthropic',
+    });
+
+    // 3. Custom Endpoint verbatim URL + custom headers secret isolation + Custom JSON Body deep-merge
+    const merged = deepMergeJson(
+      { generationConfig: { temperature: 0.4 }, contents: [] },
+      JSON.parse(
+        '{"generationConfig":{"thinkingConfig":{"thinkingBudget":2048}},"__proto__":{"polluted":true}}',
+      ) as Record<string, unknown>,
+    );
+    expect(merged.generationConfig).toEqual({
+      temperature: 0.4,
+      thinkingConfig: { thinkingBudget: 2048 },
+    });
+    expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+
+    await expect(
+      saveAiConfig({
+        provider: 'custom-endpoint',
+        customBodyJson: '[1, 2, 3]',
+      }),
+    ).rejects.toThrow(/JSON object/);
+
+    let receivedAuth = '';
+    let receivedCustom = '';
+    let receivedSystem = '';
+    let receivedBody: Record<string, unknown> = {};
+    const mockSrv = createHttpServer((req, res) => {
+      receivedAuth = String(req.headers.authorization ?? '');
+      receivedCustom = String(req.headers['x-gateway-token'] ?? '');
+      const chunks: Buffer[] = [];
+      req.on('data', (c) => chunks.push(Buffer.from(c)));
+      req.on('end', () => {
+        const body = JSON.parse(Buffer.concat(chunks).toString('utf8')) as Record<string, unknown>;
+        receivedBody = body;
+        const msgs = body.messages as Array<{ role: string; content: string }> | undefined;
+        receivedSystem = msgs?.[0]?.content ?? '';
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(
+          JSON.stringify({
+            model: 'custom-model-1',
+            choices: [{ message: { content: 'Custom OK' } }],
+          }),
+        );
+      });
+    });
+
+    await new Promise<void>((r) => mockSrv.listen(0, '127.0.0.1', r));
+    try {
+      const addr = mockSrv.address();
+      const port = typeof addr === 'object' && addr ? addr.port : 0;
+      const pubCustom = await saveAiConfig({
+        provider: 'custom-endpoint',
+        baseUrl: `http://127.0.0.1:${port}/proxy/my-chat`,
+        model: 'custom-model-1',
+        apiKey: 'secret-bearer-token',
+        customEndpointFormat: 'openai',
+        customHeaders: { 'X-Gateway-Token': 'gw-super-secret' },
+        customBodyJson: JSON.stringify({
+          reasoning_effort: 'high',
+          provider: { order: ['Anthropic'] },
+        }),
+        postHistoryPrompt: 'POST_PHI_GUARDRAIL',
+      });
+      expect(pubCustom.customHeaderKeys).toEqual(['X-Gateway-Token']);
+      expect(pubCustom.customBodyJson).toContain('reasoning_effort');
+      expect(pubCustom.postHistoryPrompt).toBe('POST_PHI_GUARDRAIL');
+      expect(pubCustom.defaultFullSystemPromptTemplate).toContain('{{WORKSPACE_CONTEXT}}');
+      expect(JSON.stringify(pubCustom)).not.toContain('gw-super-secret');
+
+      const storedCustom = await loadAiStoredConfig();
+      const res = await callAiProvider(storedCustom, 'MY_CUSTOM_SYS', [
+        { role: 'user', content: 'hi' },
+      ]);
+      expect(res.replyText).toBe('Custom OK');
+      expect(receivedAuth).toBe('Bearer secret-bearer-token');
+      expect(receivedCustom).toBe('gw-super-secret');
+      expect(receivedSystem).toBe('MY_CUSTOM_SYS');
+      expect(receivedBody.reasoning_effort).toBe('high');
+      expect(receivedBody.provider).toEqual({ order: ['Anthropic'] });
+      expect(receivedBody.temperature).toBe(0.4);
+      const sentMsgs = receivedBody.messages as Array<{ role: string; content: string }>;
+      expect(sentMsgs[sentMsgs.length - 1]).toEqual({
+        role: 'system',
+        content: 'POST_PHI_GUARDRAIL',
+      });
+    } finally {
+      await new Promise<void>((r) => mockSrv.close(() => r()));
+    }
+  });
+
+  it('supports local-cli provider presets (agy/claude/codex/gemini) and safe stdin execution', async () => {
+    expect(parseCliArgString('--effort high --label "hello world"')).toEqual([
+      '--effort',
+      'high',
+      '--label',
+      'hello world',
+    ]);
+
+    const pubAgy = await saveAiConfig({
+      provider: 'local-cli',
+      cliPreset: 'agy',
+      cliMode: 'propose-only',
+      cliArgs: '--effort high',
+    });
+    expect(pubAgy.hasCredentials).toBe(true);
+    expect(pubAgy.cliCommand).toBe('agy');
+
+    const storedAgy = await loadAiStoredConfig();
+    expect(buildLocalCliInvocation(storedAgy)).toEqual({
+      command: 'agy',
+      args: ['-p', '--output-format', 'text', '--mode', 'plan', '--effort', 'high'],
+    });
+    expect(
+      buildLocalCliInvocation({
+        ...storedAgy,
+        cliPreset: 'claude',
+        cliCommand: 'claude',
+        cliMode: 'direct-edit',
+        cliArgs: '',
+      }),
+    ).toEqual({
+      command: 'claude',
+      args: ['-p', '--output-format', 'text', '--permission-mode', 'acceptEdits'],
+    });
+    expect(
+      buildLocalCliInvocation({
+        ...storedAgy,
+        cliPreset: 'codex',
+        cliCommand: 'codex',
+        cliMode: 'propose-only',
+        cliArgs: '',
+      }),
+    ).toEqual({
+      command: 'codex',
+      args: ['exec', '--sandbox', 'read-only', '-'],
+    });
+    expect(
+      buildLocalCliInvocation({
+        ...storedAgy,
+        cliPreset: 'gemini',
+        cliCommand: 'gemini',
+        cliMode: 'propose-only',
+        cliArgs: '',
+      }),
+    ).toEqual({
+      command: 'gemini',
+      args: ['-p', '', '-o', 'text', '--approval-mode', 'plan'],
+    });
+
+    // Live safe spawn using node + temp script as a custom local-cli echoing a TOME_EDIT block
+    const scriptDir = await makeTempDir('tome-cli-script-');
+    const scriptFile = path.join(scriptDir, 'mock-agent.mjs');
+    await writeFile(
+      scriptFile,
+      `import fs from 'node:fs';
+const stdin = fs.readFileSync(0, 'utf8');
+console.log('Handled:' + stdin.includes('SYS_MARKER'));
+console.log('<<<TOME_EDIT path="bot/Style.css">>>');
+console.log('.ok{}');
+console.log('<<<END_TOME_EDIT>>>');
+`,
+      'utf8',
+    );
+    await saveAiConfig({
+      provider: 'local-cli',
+      cliPreset: 'custom',
+      cliCommand: process.execPath,
+      cliArgs: `"${scriptFile}"`,
+      cliMode: 'propose-only',
+      cliTimeoutSec: 30,
+    });
+    const storedCustomCli = await loadAiStoredConfig();
+    const res = await callAiProvider(storedCustomCli, 'SYS_MARKER', [
+      { role: 'user', content: 'update css' },
+    ]);
+    expect(res.replyText).toContain('Handled:true');
+    expect(res.proposedEdits).toEqual([{ path: 'bot/Style.css', content: '.ok{}' }]);
   });
 });

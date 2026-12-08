@@ -59,6 +59,7 @@ export async function loadWorkspaceSnapshot(targetDir: string): Promise<LoadedWo
 
   const inputAbsolutePaths = new Set<string>([manifestAbs]);
   const files: Record<string, string> = {};
+  const binaryFiles: Record<string, Uint8Array> = {};
   const resolvedGlobs: Record<string, string[]> = {};
   const missingInputs: NonNullable<WorkspaceSnapshot['missingInputs']> = [];
 
@@ -133,8 +134,21 @@ export async function loadWorkspaceSnapshot(targetDir: string): Promise<LoadedWo
       }
 
       for (const rel of sorted) {
-        if (rel in files) continue;
         const absFile = path.resolve(absTarget, rel);
+        if (spec.binary) {
+          if (rel in binaryFiles) continue;
+          try {
+            const buf = await readFile(absFile);
+            binaryFiles[rel] = new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
+            inputAbsolutePaths.add(absFile);
+          } catch (err) {
+            throw new OperationalError(
+              `Host I/O error reading "${absFile}": ${err instanceof Error ? err.message : String(err)}`,
+            );
+          }
+          continue;
+        }
+        if (rel in files) continue;
         try {
           files[rel] = await readFile(absFile, 'utf8');
           inputAbsolutePaths.add(absFile);
@@ -153,6 +167,7 @@ export async function loadWorkspaceSnapshot(targetDir: string): Promise<LoadedWo
       manifestPath: 'bot.yaml',
       manifestRaw,
       files,
+      binaryFiles,
       resolvedGlobs,
       missingInputs,
     },

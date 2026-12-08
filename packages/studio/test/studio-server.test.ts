@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import WebSocket from 'ws';
+import { inspectCharx } from '@tome/core';
 import {
   startStudioServer,
   type RunningStudioServer,
@@ -219,5 +220,43 @@ build:
     await p2;
     expect(srv.getState().revision).toBe(3);
     expect(srv.getState().ir?.card.name).toBe('RaceV3');
+  });
+
+  it('streams .module.charx via GET /api/export?format=auto for kind: module', async () => {
+    const root = await makeTempDir('tome-studio-mod-');
+    await mkdir(path.join(root, 'assets'), { recursive: true });
+    await writeFile(
+      path.join(root, 'assets/badge.webp'),
+      Buffer.from([0x52, 0x49, 0x46, 0x46, 0x10, 0, 0, 0, 0x57, 0x45, 0x42, 0x50, 1, 2, 3, 4]),
+    );
+    await writeTree(root, {
+      'bot.yaml': `schemaVersion: 1
+kind: module
+id: studio-mod
+module:
+  name: Studio Mod
+  description: Exported from Studio
+  namespace: studio_mod
+assets:
+  files: assets/*.webp
+build:
+  timestamp: fixed:1700000000
+`,
+    });
+
+    const srv = await startStudioServer({ targetDir: root, port: 0, watch: false });
+    runningServers.push(srv);
+
+    // State IR strips binary payload bytes for lightweight WS transport
+    expect(srv.getState().ir?.assets).toHaveLength(1);
+    expect(srv.getState().ir?.assets[0]?.bytes.length).toBe(0);
+
+    const res = await fetch(`${srv.url}/api/export?format=auto`);
+    expect(res.status).toBe(200);
+    expect(res.headers.get('content-disposition')).toContain('studio-mod.module.charx');
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    const inspected = inspectCharx(bytes);
+    expect((inspected.card.data as Record<string, unknown>).name).toBe('Studio Mod');
+    expect(inspected.assetEntries).toEqual(['assets/other/image/badge.webp']);
   });
 });

@@ -9,6 +9,7 @@ import {
   parseToggleSyntax,
 } from './transforms.js';
 import type {
+  AssetIR,
   BotIR,
   CardIR,
   EntryFieldsSpec,
@@ -17,6 +18,7 @@ import type {
   FolderManifestSpec,
   InternalDiagnostic,
   Manifest,
+  ModuleIR,
   Provenance,
   ProvenanceLayer,
   RegexScriptIR,
@@ -83,6 +85,53 @@ function readSnapshotFile(
   if (norm in snapshot.files) return snapshot.files[norm];
   if (relPath in snapshot.files) return snapshot.files[relPath];
   return undefined;
+}
+
+function resolveBinaryFilesForSpec(
+  snapshot: WorkspaceSnapshot,
+  specId: string,
+  patterns: string | string[],
+  sort: 'path' | 'name',
+): string[] {
+  if (snapshot.resolvedGlobs && specId in snapshot.resolvedGlobs) {
+    return snapshot.resolvedGlobs[specId]!;
+  }
+  const binMap = snapshot.binaryFiles ?? {};
+  const pats = (Array.isArray(patterns) ? patterns : [patterns]).map(normalizeRelPath);
+  const matchers = pats.map((p) => picomatch(p, { dot: true }));
+  const matched = new Set<string>();
+  for (const rel of Object.keys(binMap)) {
+    const norm = normalizeRelPath(rel);
+    if (matchers.some((m) => m(norm))) {
+      matched.add(norm);
+    }
+  }
+  return [...matched].sort((a, b) => comparePaths(a, b, sort));
+}
+
+function readSnapshotBinary(
+  snapshot: WorkspaceSnapshot,
+  relPath: string,
+): Uint8Array | undefined {
+  const binMap = snapshot.binaryFiles;
+  if (!binMap) return undefined;
+  const norm = normalizeRelPath(relPath);
+  if (norm in binMap) return binMap[norm];
+  if (relPath in binMap) return binMap[relPath];
+  return undefined;
+}
+
+function basenameOf(relPath: string): string {
+  const norm = normalizeRelPath(relPath);
+  const idx = norm.lastIndexOf('/');
+  return idx >= 0 ? norm.slice(idx + 1) : norm;
+}
+
+function extOf(relPath: string): string {
+  const base = basenameOf(relPath);
+  const dot = base.lastIndexOf('.');
+  if (dot <= 0 || dot === base.length - 1) return 'png';
+  return base.slice(dot + 1).toLowerCase();
 }
 
 interface Candidate<T = unknown> {
@@ -1253,6 +1302,102 @@ export function buildBotIR(
     }
   }
 
+  // 7. Assets (icon + additional binary assets)
+  const assets: AssetIR[] = [];
+  const iconFile = manifest.assets?.icon ?? manifest.module?.icon;
+  if (iconFile) {
+    const iconBytes = readSnapshotBinary(snapshot, iconFile);
+    if (!iconBytes) {
+      if (!reportedMissingSpecs.has('assets.icon')) {
+        const iconPath = manifest.assets?.icon ? ['assets', 'icon'] : ['module', 'icon'];
+        const sp = manifestLineIndex.getSpan(iconPath);
+        diagnostics.push({
+          code: 'SRC-001',
+          severity: 'error',
+          message: `Configured icon asset "${iconFile}" was not found`,
+          file: sp.file,
+          line: sp.startLine,
+          nonSuppressible: true,
+        });
+      }
+    } else {
+      assets.push({
+        kind: 'icon',
+        name: 'main',
+        ext: extOf(iconFile),
+        relPath: normalizeRelPath(iconFile),
+        bytes: iconBytes,
+      });
+    }
+  }
+
+  if (manifest.assets?.files) {
+    const assetPaths = resolveBinaryFilesForSpec(
+      snapshot,
+      'assets.files',
+      manifest.assets.files,
+      manifest.assets.sort ?? 'path',
+    );
+    if (assetPaths.length === 0) {
+      if (!reportedMissingSpecs.has('assets.files')) {
+        const sp = manifestLineIndex.getSpan(['assets', 'files']);
+        diagnostics.push({
+          code: 'SRC-001',
+          severity: 'error',
+          message: `assets.files matched no readable files`,
+          file: sp.file,
+          line: sp.startLine,
+          nonSuppressible: true,
+        });
+      }
+    } else {
+      const iconRelNorm = iconFile ? normalizeRelPath(iconFile) : null;
+      const nameMode = manifest.assets.nameMode ?? 'stem';
+      for (const rel of assetPaths) {
+        const normRel = normalizeRelPath(rel);
+        if (iconRelNorm && normRel === iconRelNorm) continue;
+        const bytes = readSnapshotBinary(snapshot, normRel);
+        if (!bytes) continue;
+        assets.push({
+          kind: 'asset',
+          name: nameMode === 'filename' ? basenameOf(normRel) : stemOf(normRel),
+          ext: extOf(normRel),
+          relPath: normRel,
+          bytes,
+        });
+      }
+    }
+  }
+
+  // 8. Module IR (when kind === 'module')
+  let moduleIR: ModuleIR | undefined;
+  if (manifest.kind === 'module' && manifest.module) {
+    const modDescRes = resolveTextSource(
+      manifest.module.description,
+      snapshot,
+      diagnostics,
+      manifestLineIndex.getSpan(['module', 'description']),
+      'module.description',
+    );
+    const modBgRes = resolveTextSource(
+      manifest.module.backgroundEmbedding,
+      snapshot,
+      diagnostics,
+      manifestLineIndex.getSpan(['module', 'backgroundEmbedding']),
+      'module.backgroundEmbedding',
+    );
+    const combinedBg = [backgroundHTML, modBgRes.text].filter((s) => s.length > 0).join('\n');
+    moduleIR = {
+      name: manifest.module.name,
+      description: modDescRes.text,
+      namespace: manifest.module.namespace ?? '',
+      lowLevelAccess: manifest.module.lowLevelAccess ?? false,
+      hideIcon: manifest.module.hideIcon ?? false,
+      backgroundEmbedding: combinedBg,
+      customModuleToggle: togglesRaw,
+    };
+  }
+
   const card: CardIR = {
     name: manifest.card.name,
     nickname: manifest.card.nickname ?? '',
@@ -1272,11 +1417,11 @@ export function buildBotIR(
     firstMes: greetings[0] ?? '',
     alternateGreetings: greetings.slice(1),
     greetingSpans,
-    creatorNotes: notesRes.text,
+    creatorNotes: moduleIR ? moduleIR.description : notesRes.text,
     togglesRaw,
     togglesFile,
     togglesStartLine,
-    backgroundHTML,
+    backgroundHTML: moduleIR ? moduleIR.backgroundEmbedding : backgroundHTML,
     defaultVariablesRaw: defVarsRes.text,
     defaultVariablesFile: defVarsRes.file,
     systemPrompt: sysPromptRes.text,
@@ -1294,6 +1439,7 @@ export function buildBotIR(
   return {
     manifest,
     card,
+    ...(moduleIR ? { module: moduleIR } : {}),
     toggles: parsedToggles.toggles,
     lorebook: {
       ...(manifest.lorebookSettings ? { settings: manifest.lorebookSettings } : {}),
@@ -1302,7 +1448,7 @@ export function buildBotIR(
     },
     regex: regexScripts,
     triggers,
-    assets: [],
+    assets,
     passthrough: manifest.passthrough ?? {},
     diagnostics,
   };

@@ -166,7 +166,7 @@ export function App() {
               onClick={() => setShowAiSettings(true)}
             >
               {t('aiApiBtn')}
-              {aiConfig?.hasApiKey ? ' ●' : ''}
+              {aiConfig?.hasCredentials ? ' ●' : ''}
             </button>
 
             {/* Explicit ON/OFF Live Preview Dock Toggle */}
@@ -199,6 +199,29 @@ export function App() {
             >
               {refreshing ? t('refreshing') : t('refresh')}
             </button>
+
+            <a
+              href={state?.buildEnabled ? '/api/export?format=auto' : undefined}
+              className={`btn btn-sm${!state?.buildEnabled ? ' disabled' : ''}`}
+              aria-disabled={!state?.buildEnabled}
+              onClick={(e) => {
+                if (!state?.buildEnabled) e.preventDefault();
+              }}
+              title={
+                state?.buildEnabled
+                  ? t('downloadCharxTooltip')
+                  : t('buildTooltipDisabled')
+              }
+              style={{
+                textDecoration: 'none',
+                opacity: state?.buildEnabled ? 1 : 0.45,
+                pointerEvents: state?.buildEnabled ? 'auto' : 'none',
+              }}
+            >
+              {state?.ir?.manifest.kind === 'module'
+                ? t('downloadModuleCharx')
+                : t('downloadCharx')}
+            </a>
 
             <button
               type="button"

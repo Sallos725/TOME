@@ -1,4 +1,4 @@
-import { emitM1Artifacts, getOutputFilenames } from './emitters.js';
+import { emitProjectArtifacts, getOutputFilenames } from './emitters.js';
 import { lintBotIR } from './linter.js';
 import { parseManifest } from './manifest.js';
 import { buildBotIR } from './resolver.js';
@@ -90,11 +90,11 @@ export function compileProject(
   const sortedDiags = sortDiagnostics(diagnostics);
   const summary = summarizeDiagnostics(sortedDiags);
   const hasErrors = lintRes.hasBlockingError || summary.error > 0;
-  const outputFilenames = getOutputFilenames(ir);
+  const outputFilenames = getOutputFilenames(ir, options);
 
   let artifacts = null;
   if (!hasErrors && options.timestamp !== undefined) {
-    artifacts = emitM1Artifacts(ir, options.timestamp);
+    artifacts = emitProjectArtifacts(ir, options.timestamp, options);
   }
 
   return {

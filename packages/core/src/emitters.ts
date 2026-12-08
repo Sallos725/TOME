@@ -1,6 +1,8 @@
+import { emitCharxBytes, emitLegacyRisumBytes } from './charx.js';
 import type {
   ArtifactFile,
   BotIR,
+  CompileOptions,
   EntryIR,
   FolderIR,
   RegexScriptIR,
@@ -164,6 +166,10 @@ function collectLorebookOutputs(ir: BotIR): {
   return { risuLore, v3Entries };
 }
 
+export function buildRisuLorebookEntries(ir: BotIR): Record<string, unknown>[] {
+  return collectLorebookOutputs(ir).risuLore;
+}
+
 export function emitRisuLorebookObject(ir: BotIR): Record<string, unknown> {
   const { risuLore } = collectLorebookOutputs(ir);
   return {
@@ -266,15 +272,47 @@ export function emitV3CardObject(ir: BotIR, timestamp: number): Record<string, u
   };
 }
 
-export function getOutputFilenames(ir: BotIR): {
+export function getOutputFilenames(
+  ir: BotIR,
+  options: Pick<CompileOptions, 'includeCharx' | 'includeModuleCharx' | 'includeRisum'> = {},
+): {
   card: string;
   lorebook: string;
   regex: string;
+  charx?: string;
+  moduleCharx?: string;
+  risum?: string;
 } {
+  const outputs = ir.manifest.outputs;
+  const id = ir.manifest.id;
+  const charx =
+    typeof outputs?.charx === 'string'
+      ? outputs.charx
+      : outputs?.charx === true || options.includeCharx
+        ? `${id}.charx`
+        : undefined;
+  const moduleCharx =
+    typeof outputs?.moduleCharx === 'string'
+      ? outputs.moduleCharx
+      : outputs?.moduleCharx === true ||
+          options.includeModuleCharx ||
+          (ir.manifest.kind === 'module' && outputs?.moduleCharx !== false)
+        ? `${id}.module.charx`
+        : undefined;
+  const risum =
+    typeof outputs?.risum === 'string'
+      ? outputs.risum
+      : outputs?.risum === true || options.includeRisum
+        ? `${id}.risum`
+        : undefined;
+
   return {
-    card: ir.manifest.outputs?.card ?? `${ir.manifest.id}.json`,
-    lorebook: ir.manifest.outputs?.lorebook ?? 'lorebook_export.json',
-    regex: ir.manifest.outputs?.regex ?? 'regex_export.json',
+    card: outputs?.card ?? `${id}.json`,
+    lorebook: outputs?.lorebook ?? 'lorebook_export.json',
+    regex: outputs?.regex ?? 'regex_export.json',
+    ...(charx ? { charx } : {}),
+    ...(moduleCharx ? { moduleCharx } : {}),
+    ...(risum ? { risum } : {}),
   };
 }
 
@@ -297,4 +335,62 @@ export function emitM1Artifacts(ir: BotIR, timestamp: number): ArtifactFile[] {
       content: serializeDeterministicJson(emitRegexExportObject(ir)),
     },
   ];
+}
+
+export function emitProjectArtifacts(
+  ir: BotIR,
+  timestamp: number,
+  options: Pick<CompileOptions, 'includeCharx' | 'includeModuleCharx' | 'includeRisum'> = {},
+): ArtifactFile[] {
+  const names = getOutputFilenames(ir, options);
+  const artifacts: ArtifactFile[] = [];
+
+  if (ir.manifest.kind === 'card') {
+    artifacts.push(...emitM1Artifacts(ir, timestamp));
+  } else {
+    // kind: 'module' emits .module.charx as primary artifact, plus optional explicit JSON exports
+    if (ir.manifest.outputs?.lorebook) {
+      artifacts.push({
+        kind: 'lorebook',
+        filename: names.lorebook,
+        content: serializeDeterministicJson(emitRisuLorebookObject(ir)),
+      });
+    }
+    if (ir.manifest.outputs?.regex) {
+      artifacts.push({
+        kind: 'regex',
+        filename: names.regex,
+        content: serializeDeterministicJson(emitRegexExportObject(ir)),
+      });
+    }
+  }
+
+  if (names.charx) {
+    artifacts.push({
+      kind: 'charx',
+      filename: names.charx,
+      content: emitCharxBytes(ir, timestamp, { asModule: false }),
+      binary: true,
+    });
+  }
+
+  if (names.moduleCharx) {
+    artifacts.push({
+      kind: 'module-charx',
+      filename: names.moduleCharx,
+      content: emitCharxBytes(ir, timestamp, { asModule: true }),
+      binary: true,
+    });
+  }
+
+  if (names.risum) {
+    artifacts.push({
+      kind: 'risum',
+      filename: names.risum,
+      content: emitLegacyRisumBytes(ir),
+      binary: true,
+    });
+  }
+
+  return artifacts;
 }
