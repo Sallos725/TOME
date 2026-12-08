@@ -1,6 +1,5 @@
 #!/usr/bin/env node
-import { TOME_CLI_VERSION } from './index.js';
+import { runCli } from './index.js';
 
-if (process.argv.includes('--version')) {
-  process.stdout.write(`${TOME_CLI_VERSION}\n`);
-}
+const code = await runCli(process.argv.slice(2));
+process.exitCode = code;
