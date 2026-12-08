@@ -17,6 +17,8 @@ import {
   type ProbeInput,
 } from '@tome/core';
 import type {
+  AiContextBundleResponse,
+  CreateAdrRequest,
   CreateEntryRequest,
   CreateGreetingRequest,
   DeleteEntryRequest,
@@ -37,9 +39,13 @@ import {
   resolveStudioTimestamp,
 } from './workspace-io.js';
 import {
+  buildAiContextBundle,
+  createAdrWriteback,
+  createAgentsGuideWriteback,
   createEntryWriteback,
   createGreetingWriteback,
   deleteEntryWriteback,
+  discoverGovernanceDocs,
   readWorkspaceTextFile,
   saveCardMetaWriteback,
   saveEntryWriteback,
@@ -119,6 +125,12 @@ export async function startStudioServer(
     greetingFiles: [],
     scriptFiles: [],
     sources: [],
+    docs: {
+      agentGuides: [],
+      adrs: [],
+      worldDocs: [],
+      otherDocs: [],
+    },
   };
 
   let state: StudioWorkspaceState = {
@@ -159,6 +171,7 @@ export async function startStudioServer(
     try {
       const loaded = await readStudioWorkspaceSnapshot(targetDir);
       const compiled = compileProject(loaded.snapshot);
+      const governanceDocs = await discoverGovernanceDocs(targetDir);
 
       // Discard slow refresh if a newer revision has already been requested
       if (myRevision !== requestedRevision) {
@@ -167,7 +180,7 @@ export async function startStudioServer(
 
       const globs = loaded.snapshot.resolvedGlobs ?? {};
       const extractWorkspaceFiles = (ir: BotIR | null): StudioWorkspaceFiles => {
-        if (!ir) return state.workspaceFiles;
+        if (!ir) return { ...state.workspaceFiles, docs: governanceDocs };
         const scriptFiles: string[] = [];
         for (let i = 0; i < ir.manifest.scripts.length; i++) {
           scriptFiles.push(...(globs[`scripts:${i}`] ?? []));
@@ -197,6 +210,7 @@ export async function startStudioServer(
             format: s.format,
             files: globs[`source:${s.id}`] ?? [],
           })),
+          docs: governanceDocs,
         };
       };
 
@@ -434,6 +448,44 @@ export async function startStudioServer(
         } catch (err) {
           sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : String(err) });
         }
+        return;
+      }
+
+      if (pathname === '/api/create/adr' && req.method === 'POST') {
+        try {
+          const body = (await readJsonBody(req)) as CreateAdrRequest;
+          const resAdr = await createAdrWriteback(targetDir, body);
+          const latest = await refresh();
+          sendJson(res, 200, { ok: true, ...resAdr, state: latest });
+        } catch (err) {
+          sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : String(err) });
+        }
+        return;
+      }
+
+      if (pathname === '/api/create/agents-guide' && req.method === 'POST') {
+        try {
+          const resGuide = await createAgentsGuideWriteback(targetDir, state.ir);
+          const latest = await refresh();
+          sendJson(res, 200, { ok: true, ...resGuide, state: latest });
+        } catch (err) {
+          sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : String(err) });
+        }
+        return;
+      }
+
+      if (pathname === '/api/ai-context' && req.method === 'GET') {
+        const bundle = await buildAiContextBundle(
+          targetDir,
+          state.ir,
+          state.workspaceFiles.docs,
+        );
+        const resp: AiContextBundleResponse = {
+          revision: state.revision,
+          markdown: bundle.markdown,
+          includedFiles: bundle.includedFiles,
+        };
+        sendJson(res, 200, resp);
         return;
       }
 

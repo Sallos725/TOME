@@ -17,6 +17,13 @@ export interface StudioBuildOutcome {
   revision: number;
 }
 
+export interface StudioGovernanceDocs {
+  agentGuides: string[];
+  adrs: string[];
+  worldDocs: string[];
+  otherDocs: string[];
+}
+
 export interface StudioWorkspaceFiles {
   descriptionFile?: string;
   creatorNotesFile?: string;
@@ -30,6 +37,7 @@ export interface StudioWorkspaceFiles {
     format: 'frontmatter' | 'heading-blocks' | 'whole-file';
     files: string[];
   }>;
+  docs: StudioGovernanceDocs;
 }
 
 export interface StudioWorkspaceState {
@@ -124,6 +132,19 @@ export interface CreateGreetingRequest {
 
 export interface DeleteEntryRequest {
   uid: string;
+}
+
+export interface CreateAdrRequest {
+  title: string;
+  slug?: string;
+  context?: string;
+  decision?: string;
+}
+
+export interface AiContextBundleResponse {
+  revision: number;
+  markdown: string;
+  includedFiles: string[];
 }
 
 export type StudioWsMessage = {

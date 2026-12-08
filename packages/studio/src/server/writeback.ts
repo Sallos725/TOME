@@ -1,19 +1,23 @@
 import { existsSync } from 'node:fs';
-import { mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import fg from 'fast-glob';
 import { parseDocument, stringify } from 'yaml';
 import {
   canonicalizeMetaKey,
+  compareCodePoint,
   normalizeRelPath,
   type BotIR,
   type EntryIR,
   type SourceManifestSpec,
 } from '@tome/core';
 import type {
+  CreateAdrRequest,
   CreateEntryRequest,
   CreateGreetingRequest,
   SaveCardMetaRequest,
   SaveEntryRequest,
+  StudioGovernanceDocs,
 } from './types.js';
 
 export function assertInsideWorkspace(
@@ -591,4 +595,251 @@ export async function deleteEntryWriteback(
   }
 
   throw new Error(`Deleting entries from "${source.format}" sources is not supported`);
+}
+
+/**
+ * Auto-discovers SSOT & governance markdown files (AGENTS.md, docs/adr/*, world/*, README/docs/analysis)
+ * inside the target bot repository without touching generated outputs or bot/ lorebook files.
+ */
+export async function discoverGovernanceDocs(
+  targetDir: string,
+): Promise<StudioGovernanceDocs> {
+  const absTarget = path.resolve(targetDir);
+  const found = await fg(
+    [
+      'AGENTS.md',
+      'CLAUDE.md',
+      'GEMINI.md',
+      'README.md',
+      'docs/**/*.md',
+      'world/**/*.md',
+      'analysis/**/*.md',
+    ],
+    {
+      cwd: absTarget,
+      onlyFiles: true,
+      unique: true,
+      ignore: ['node_modules/**', '.git/**', 'dist/**'],
+    },
+  );
+
+  const normalized = found.map(normalizeRelPath).sort(compareCodePoint);
+  const agentGuides: string[] = [];
+  const adrs: string[] = [];
+  const worldDocs: string[] = [];
+  const otherDocs: string[] = [];
+
+  for (const rel of normalized) {
+    if (rel === 'AGENTS.md' || rel === 'CLAUDE.md' || rel === 'GEMINI.md') {
+      agentGuides.push(rel);
+    } else if (rel.startsWith('docs/adr/')) {
+      adrs.push(rel);
+    } else if (rel.startsWith('world/')) {
+      worldDocs.push(rel);
+    } else {
+      otherDocs.push(rel);
+    }
+  }
+
+  return { agentGuides, adrs, worldDocs, otherDocs };
+}
+
+function slugifyTitle(title: string): string {
+  const ascii = title
+    .toLowerCase()
+    .replace(/[^a-z0-9가-힣\s-]/g, '')
+    .trim()
+    .replace(/\s+/g, '-')
+    .replace(/-+/g, '-');
+  return ascii.length > 0 ? ascii.slice(0, 48) : 'decision';
+}
+
+/**
+ * Creates a new sequentially numbered ADR (`docs/adr/NNNN-<slug>.md`) and updates `docs/adr/README.md`.
+ */
+export async function createAdrWriteback(
+  targetDir: string,
+  req: CreateAdrRequest,
+): Promise<{ path: string; id: string }> {
+  const title = req.title.trim();
+  if (!title) throw new Error('ADR title must be non-empty');
+
+  const adrDir = path.join(path.resolve(targetDir), 'docs', 'adr');
+  await mkdir(adrDir, { recursive: true });
+
+  let maxNum = 0;
+  try {
+    const files = await readdir(adrDir);
+    for (const f of files) {
+      const m = /^(\d{4})-.*\.md$/.exec(f);
+      if (m) {
+        const n = Number(m[1]);
+        if (n > maxNum) maxNum = n;
+      }
+    }
+  } catch {
+    // fresh directory
+  }
+
+  const nextId = String(maxNum + 1).padStart(4, '0');
+  const slug = req.slug?.trim() ? slugifyTitle(req.slug) : slugifyTitle(title);
+  const filename = `${nextId}-${slug}.md`;
+  const relPath = `docs/adr/${filename}`;
+  const { absPath } = assertInsideWorkspace(targetDir, relPath);
+
+  const today = new Date().toISOString().slice(0, 10);
+  const content = `# ADR-${nextId}: ${title}
+
+- **상태**: Proposed
+- **날짜**: ${today}
+
+## Context
+
+${req.context?.trim() || '이 결정이 필요한 배경과 제약 조건을 기록하세요.'}
+
+## Decision
+
+${req.decision?.trim() || '선택한 설계·세계관·규칙 결정을 구체적으로 기술하세요.'}
+
+## Consequences
+
+- **장점**:
+- **트레이드오프 / 주의사항**:
+`;
+
+  await writeFile(absPath, content, 'utf8');
+
+  // Keep docs/adr/README.md index in sync
+  const indexPath = path.join(adrDir, 'README.md');
+  if (!existsSync(indexPath)) {
+    const initIndex = `# Architecture & Design Decision Records (ADRs)
+
+이 프로젝트의 주요 설계 및 세계관 결정을 기록합니다.
+
+| ID | 제목 | 상태 | 날짜 |
+| --- | --- | --- | --- |
+| [${nextId}](./${filename}) | ${title} | Proposed | ${today} |
+`;
+    await writeFile(indexPath, initIndex, 'utf8');
+  } else {
+    const existing = await readFile(indexPath, 'utf8');
+    const row = `| [${nextId}](./${filename}) | ${title} | Proposed | ${today} |`;
+    const updated = `${existing.trimEnd()}\n${row}\n`;
+    await writeFile(indexPath, updated, 'utf8');
+  }
+
+  return { path: relPath, id: nextId };
+}
+
+/**
+ * Scaffolds a TOME-compatible `AGENTS.md` in the target bot repository if one does not exist.
+ */
+export async function createAgentsGuideWriteback(
+  targetDir: string,
+  ir: BotIR | null,
+): Promise<{ path: string }> {
+  const { absPath, relPath } = assertInsideWorkspace(targetDir, 'AGENTS.md');
+  if (existsSync(absPath)) {
+    throw new Error('AGENTS.md already exists in this workspace');
+  }
+
+  const botName = ir?.card.name ?? 'RisuAI Bot Project';
+  const foldersList =
+    ir && ir.lorebook.folders.length > 0
+      ? ir.lorebook.folders.map((f) => `- \`${f.id}\`: ${f.name}`).join('\n')
+      : '- `bot.yaml`에 정의된 폴더 구조를 따릅니다.';
+
+  const content = `# AGENTS.md — ${botName}
+
+이 문서는 이 봇 저장소에서 작업하는 사람과 AI 에이전트(외부 CLI·향후 TOME AI API 포함)가 반드시 따라야 하는 단일 작업 지침서입니다.
+
+## 1. SSOT 원칙
+- **Git 마크다운과 \`bot.yaml\`이 유일한 진실의 원천(SSOT)**입니다.
+- 세계관 설정집(\`world/\`), 의사결정 기록(\`docs/adr/\`), 로어북 소스(\`bot/\`) 간 정합성을 항상 유지합니다.
+- 중대한 세계관·토글·HUD·규칙 변경 시 반드시 \`docs/adr/NNNN-제목.md\`로 ADR을 기록합니다.
+
+## 2. 폴더 및 로어북 구조
+${foldersList}
+
+## 3. TOME 검증 & 빌드 루프
+수정 후에는 반드시 아래 명령으로 정합성을 검증합니다.
+
+\`\`\`bash
+tome check --json
+tome probe "테스트 문장"
+tome build
+\`\`\`
+
+## 4. 작성 & 커밋 규칙
+- RisuAI CBS(\`{{#when}}...{{/when}}\`), 데코레이터(\`@@depth 0\` 등 본문 최상단), 정규식(\`flag\` 단수) 문법을 준수합니다.
+- 변경 사항은 작고 원자적인 Git 커밋으로 분리합니다.
+- API 키나 개인 비밀값은 절대 이 저장소에 기록하지 않습니다.
+`;
+
+  await writeFile(absPath, content, 'utf8');
+  return { path: relPath };
+}
+
+/**
+ * Builds a clean Markdown AI Context Bundle combining AGENTS.md, active ADRs, and bot structure
+ * for external AI agents or the upcoming TOME AI API panel.
+ */
+export async function buildAiContextBundle(
+  targetDir: string,
+  ir: BotIR | null,
+  docs: StudioGovernanceDocs,
+): Promise<{ markdown: string; includedFiles: string[] }> {
+  const sections: string[] = [];
+  const includedFiles: string[] = [];
+
+  if (ir) {
+    sections.push(
+      `# Bot Snapshot: ${ir.card.name}\n` +
+        `- ID: \`${ir.manifest.id}\`\n` +
+        `- Folders (${ir.lorebook.folders.length}): ${ir.lorebook.folders.map((f) => `${f.id} (${f.name})`).join(', ')}\n` +
+        `- Lorebook Entries: ${ir.lorebook.entries.length}\n` +
+        `- Toggles: ${ir.toggles.filter((t) => t.key).map((t) => t.key).join(', ') || '(none)'}\n` +
+        `- Regex Scripts: ${ir.regex.length}`,
+    );
+  }
+
+  for (const guide of docs.agentGuides) {
+    if (guide !== 'AGENTS.md') continue;
+    try {
+      const { content } = await readWorkspaceTextFile(targetDir, guide);
+      includedFiles.push(guide);
+      sections.push(`# [${guide}]\n\n${content.trim()}`);
+    } catch {
+      // ignore
+    }
+  }
+
+  if (docs.adrs.length > 0) {
+    const adrSummaries: string[] = [];
+    for (const adrPath of docs.adrs) {
+      if (adrPath.endsWith('/README.md')) continue;
+      try {
+        const { content } = await readWorkspaceTextFile(targetDir, adrPath);
+        includedFiles.push(adrPath);
+        const firstHeading = content.split(/\r?\n/).find((l) => l.startsWith('#')) ?? adrPath;
+        adrSummaries.push(`- **${adrPath}**: ${firstHeading.replace(/^#+\s*/, '')}`);
+      } catch {
+        // ignore
+      }
+    }
+    if (adrSummaries.length > 0) {
+      sections.push(`# Active ADRs\n\n${adrSummaries.join('\n')}`);
+    }
+  }
+
+  if (docs.worldDocs.length > 0) {
+    sections.push(
+      `# World SSOT Documents\n\n${docs.worldDocs.map((w) => `- \`${w}\``).join('\n')}`,
+    );
+  }
+
+  return {
+    markdown: sections.join('\n\n---\n\n'),
+    includedFiles,
+  };
 }

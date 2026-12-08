@@ -256,4 +256,51 @@ Delete me.
     expect(loreAfter).not.toContain('## Block Two');
     expect(srv.getState().ir!.lorebook.entries.map((e) => e.title)).toEqual(['Block One']);
   });
+
+  it('discovers SSOT docs, auto-numbers ADRs, scaffolds AGENTS.md, and builds AI context bundle', async () => {
+    const root = await makeTempDir();
+    await writeTree(root, {
+      'bot.yaml': `schemaVersion: 1\nkind: card\nid: gov\ncard: { name: GovBot }\nbuild: { timestamp: fixed:0 }\n`,
+      'world/00_Bible.md': '# World Bible\nCore setting rules.\n',
+    });
+
+    const srv = await startStudioServer({ targetDir: root, port: 0, watch: false });
+    runningServers.push(srv);
+
+    expect(srv.getState().workspaceFiles.docs.worldDocs).toEqual(['world/00_Bible.md']);
+    expect(srv.getState().workspaceFiles.docs.agentGuides).toEqual([]);
+
+    // Scaffold AGENTS.md
+    const agRes = await fetch(`${srv.url}/api/create/agents-guide`, { method: 'POST' });
+    expect(agRes.status).toBe(200);
+    expect(srv.getState().workspaceFiles.docs.agentGuides).toEqual(['AGENTS.md']);
+
+    // Create ADR 0001 & 0002 sequentially
+    const adr1 = await fetch(`${srv.url}/api/create/adr`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title: 'Tone Policy', slug: 'tone-policy' }),
+    });
+    expect(adr1.status).toBe(200);
+    const adr2 = await fetch(`${srv.url}/api/create/adr`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title: 'HUD Layout', slug: 'hud-layout' }),
+    });
+    expect(adr2.status).toBe(200);
+    const adr2Json = (await adr2.json()) as { id: string; path: string };
+    expect(adr2Json.id).toBe('0002');
+    expect(adr2Json.path).toBe('docs/adr/0002-hud-layout.md');
+    expect(srv.getState().workspaceFiles.docs.adrs).toContain('docs/adr/0001-tone-policy.md');
+    expect(srv.getState().workspaceFiles.docs.adrs).toContain('docs/adr/0002-hud-layout.md');
+
+    // AI context bundle includes AGENTS.md + ADRs + World SSOT list
+    const ctxRes = await fetch(`${srv.url}/api/ai-context`);
+    expect(ctxRes.status).toBe(200);
+    const ctxJson = (await ctxRes.json()) as { markdown: string; includedFiles: string[] };
+    expect(ctxJson.includedFiles).toContain('AGENTS.md');
+    expect(ctxJson.includedFiles).toContain('docs/adr/0001-tone-policy.md');
+    expect(ctxJson.markdown).toContain('GovBot');
+    expect(ctxJson.markdown).toContain('world/00_Bible.md');
+  });
 });
