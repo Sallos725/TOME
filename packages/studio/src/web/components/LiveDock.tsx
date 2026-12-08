@@ -38,7 +38,7 @@ export function LiveDock({
   onOpenAiSettings,
   onToast,
 }: LiveDockProps) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const ir = state.ir;
 
   const [dockTab, setDockTab] = useState<'ai' | 'changes' | 'hud' | 'probe'>('ai');
@@ -159,35 +159,41 @@ export function LiveDock({
           type="button"
           className={`dock-tab ${dockTab === 'ai' ? 'active' : ''}`}
           onClick={() => setDockTab('ai')}
+          title={t('dockTabAiChat')}
         >
           <IconBot size={13} />
-          <span>{t('dockTabAiChat')}</span>
+          <span className="dock-tab-label">{locale === 'ko' ? 'AI' : 'AI'}</span>
         </button>
         <button
           type="button"
           className={`dock-tab ${dockTab === 'changes' ? 'active' : ''}`}
           onClick={() => setDockTab('changes')}
+          title={t('dockTabChanges')}
         >
           <IconDiff size={13} />
-          <span>{t('dockTabChanges')}</span>
-          {changes.length > 0 && <span className="badge">{changes.length}</span>}
+          <span className="dock-tab-label">{locale === 'ko' ? '변경점' : 'Diff'}</span>
+          {changes.length > 0 && <span className="dock-tab-count">{changes.length}</span>}
         </button>
         <button
           type="button"
           className={`dock-tab ${dockTab === 'hud' ? 'active' : ''}`}
           onClick={() => setDockTab('hud')}
+          title={t('liveTabHud')}
         >
           <IconEye size={13} />
-          <span>{t('liveTabHud')}</span>
+          <span className="dock-tab-label">HUD</span>
         </button>
         <button
           type="button"
           className={`dock-tab ${dockTab === 'probe' ? 'active' : ''}`}
           onClick={() => setDockTab('probe')}
+          title={t('liveTabProbe')}
         >
           <IconActivity size={13} />
-          <span>{t('liveTabProbe')}</span>
-          {probeRes && <span className="badge">{probeRes.probe.matched.length}</span>}
+          <span className="dock-tab-label">{locale === 'ko' ? '프로브' : 'Probe'}</span>
+          {probeRes && (
+            <span className="dock-tab-count">{probeRes.probe.matched.length}</span>
+          )}
         </button>
       </div>
 
