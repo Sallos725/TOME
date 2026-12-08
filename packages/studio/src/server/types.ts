@@ -184,6 +184,7 @@ export interface AiChatRequest {
   systemPromptMode?: SystemPromptMode;
   includeEditProtocol?: boolean;
   includeBuiltInRisuSpec?: boolean;
+  selectedRisuRefs?: string[];
   postHistoryPrompt?: string;
 }
 

@@ -7,7 +7,7 @@ RUN corepack enable && corepack prepare pnpm@12.23.0 --activate
 WORKDIR /app
 
 FROM base AS builder
-COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json ./
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json LICENSE THIRD_PARTY_NOTICES.md ./
 COPY packages/core/package.json packages/core/package.json
 COPY packages/studio/package.json packages/studio/package.json
 COPY packages/cli/package.json packages/cli/package.json
@@ -27,12 +27,15 @@ WORKDIR /app
 
 COPY --from=builder --chown=node:node /app/package.json ./
 COPY --from=builder --chown=node:node /app/pnpm-workspace.yaml ./
+COPY --from=builder --chown=node:node /app/LICENSE ./
+COPY --from=builder --chown=node:node /app/THIRD_PARTY_NOTICES.md ./
 COPY --from=builder --chown=node:node /app/node_modules ./node_modules
 COPY --from=builder --chown=node:node /app/packages/core/package.json ./packages/core/
 COPY --from=builder --chown=node:node /app/packages/core/dist ./packages/core/dist
 COPY --from=builder --chown=node:node /app/packages/core/node_modules ./packages/core/node_modules
 COPY --from=builder --chown=node:node /app/packages/studio/package.json ./packages/studio/
 COPY --from=builder --chown=node:node /app/packages/studio/dist ./packages/studio/dist
+COPY --from=builder --chown=node:node /app/packages/studio/skills ./packages/studio/skills
 COPY --from=builder --chown=node:node /app/packages/studio/node_modules ./packages/studio/node_modules
 COPY --from=builder --chown=node:node /app/packages/cli/package.json ./packages/cli/
 COPY --from=builder --chown=node:node /app/packages/cli/dist ./packages/cli/dist

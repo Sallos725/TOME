@@ -34,6 +34,7 @@ export interface SystemPromptOptions {
   systemPromptMode?: SystemPromptMode;
   includeEditProtocol?: boolean;
   includeBuiltInRisuSpec?: boolean;
+  bundledRefsMarkdown?: string;
 }
 
 export const DEFAULT_AUTHORING_PERSONA = [
@@ -84,13 +85,16 @@ export function buildAuthoringSystemPrompt(
   const mode: SystemPromptMode = options.systemPromptMode ?? 'append';
   const includeEditProtocol = options.includeEditProtocol ?? true;
   const includeBuiltInRisuSpec = options.includeBuiltInRisuSpec ?? true;
+  const bundledRefs = options.bundledRefsMarkdown?.trim() ?? '';
 
   if (mode === 'full-raw' && custom.length > 0) {
     let resolved = custom;
     if (resolved.includes('{{RISUAI_SPEC}}')) {
-      resolved = resolved
-        .split('{{RISUAI_SPEC}}')
-        .join(includeBuiltInRisuSpec ? TOME_BUILTIN_RISUAI_SPEC : '');
+      const specParts = [
+        ...(includeBuiltInRisuSpec ? [TOME_BUILTIN_RISUAI_SPEC] : []),
+        ...(bundledRefs ? [bundledRefs] : []),
+      ];
+      resolved = resolved.split('{{RISUAI_SPEC}}').join(specParts.join('\n\n'));
     }
     if (resolved.includes('{{WORKSPACE_CONTEXT}}')) {
       resolved = resolved.split('{{WORKSPACE_CONTEXT}}').join(contextMarkdown);
@@ -116,6 +120,10 @@ export function buildAuthoringSystemPrompt(
 
   if (includeBuiltInRisuSpec) {
     sections.push(`=== BUILT-IN RISUAI CORE REFERENCE ===\n${TOME_BUILTIN_RISUAI_SPEC}`);
+  }
+
+  if (bundledRefs.length > 0) {
+    sections.push(`=== RISU-DEVKIT DEEP REFERENCES ===\n${bundledRefs}`);
   }
 
   if (includeEditProtocol) {

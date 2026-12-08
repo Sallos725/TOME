@@ -242,7 +242,21 @@ build:
   );
   await writeFile(
     path.join(absDir, 'skills.md'),
-    `# skills.md — ${name}\n\n- 데코레이터(\`@@depth 0\` 등)는 로어북 본문 최상단에 배치합니다.\n- 조건문은 \`{{#when::...}}...{{/when}}\`을 사용합니다.\n`,
+    `# skills.md — ${name} RisuAI 제작 체크리스트
+
+이 파일은 Git으로 추적되는 **프로젝트 전용 제작 스킬 문서**입니다.
+
+## 핵심 RisuAI 문법 규칙
+- **로어북 데코레이터**: \`@@depth N\`, \`@@role system|user|assistant\`, \`@@dont_activate\`, \`@@exclude_keys\` 등은 반드시 로어북 본문 **최상단**에 배치합니다.
+- **CBS 조건문**: \`{{#when::...}}...{{:else}}...{{/when}}\` 짝을 반드시 맞춥니다. \`{{setvar}}\`은 메시지 본문에서만 동작하며 정규식 \`out\`에서는 실행되지 않습니다.
+- **정규식 스크립트**: \`flag\` 필드(단수형), JS \`RegExp\` 문법을 사용합니다 (\`editdisplay\`, \`editoutput\`, \`editinput\`, \`editprocess\`, \`edittrans\`).
+- **커스텀 토글 그룹**: \`=그룹이름=group\` ... \`==groupEnd\` (앞의 \`=\` 필수), 기본변수는 \`키=값\` 형식.
+- **한국어 용어**: "자캐" 대신 **"페소"** 또는 **"페르소나"**를 사용합니다.
+
+## 프로젝트 전용 규칙 (자유 기입)
+- 상태창 HTML/CSS 클래스 prefix: \`.status-box\`
+- 문체 / 세계관 톤: (여기에 프로젝트 고유 지침을 추가하세요)
+`,
     'utf8',
   );
   await writeFile(path.join(absDir, '.gitignore'), `dist/\n`, 'utf8');

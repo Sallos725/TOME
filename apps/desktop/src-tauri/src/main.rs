@@ -223,6 +223,7 @@ fn main() {
             let workspace_dir = clean_path(resolve_initial_workspace());
             let resource_dir = clean_path(app.path().resource_dir()?);
             let (server_script, web_dir) = locate_server_bundle(&resource_dir);
+            let skills_dir = web_dir.parent().map(|p| p.join("skills")).unwrap_or_else(|| resource_dir.join("resources").join("server").join("skills"));
             let node_bin = find_sidecar_node(&resource_dir);
             let log_path = tome_state_dir().join("desktop.log");
 
@@ -265,6 +266,7 @@ fn main() {
                 .arg("--target")
                 .arg(&workspace_dir)
                 .env("TOME_STUDIO_WEB_DIR", &web_dir)
+                .env("TOME_STUDIO_SKILLS_DIR", &skills_dir)
                 .stdin(Stdio::null())
                 .stdout(stdout_stdio)
                 .stderr(stderr_stdio);

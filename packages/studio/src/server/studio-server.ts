@@ -31,6 +31,11 @@ import {
   detectInstalledAgentClis,
   testAiConnection,
 } from './ai-provider.js';
+import {
+  listBundledRisuReferences,
+  loadSelectedBundledRisuReferences,
+  readBundledRisuReference,
+} from './risuai-spec.js';
 import { computeLineDiff, dryRunProposedEdits, type FileDiffSummary } from './diff.js';
 import {
   commitGitChanges,
@@ -708,6 +713,22 @@ export async function startStudioServer(
         return;
       }
 
+      if (pathname === '/api/risu-refs' && req.method === 'GET') {
+        sendJson(res, 200, { topics: listBundledRisuReferences() });
+        return;
+      }
+
+      if (pathname.startsWith('/api/risu-refs/') && req.method === 'GET') {
+        const topicId = decodeURIComponent(pathname.slice('/api/risu-refs/'.length));
+        const doc = await readBundledRisuReference(topicId);
+        if (!doc) {
+          sendJson(res, 404, { error: `Unknown RisuAI reference topic "${topicId}"` });
+          return;
+        }
+        sendJson(res, 200, doc);
+        return;
+      }
+
       if (pathname === '/api/ai/chat' && req.method === 'POST') {
         try {
           const body = (await readJsonBody(req)) as AiChatRequest;
@@ -724,6 +745,9 @@ export async function startStudioServer(
               activeFilePath: body.activeFilePath,
             },
           );
+          const activeRefIds =
+            body.selectedRisuRefs !== undefined ? body.selectedRisuRefs : cfg.selectedRisuRefs;
+          const loadedRefs = await loadSelectedBundledRisuReferences(activeRefIds);
           const systemPrompt = buildAuthoringSystemPrompt(bundle.markdown, {
             customSystemPrompt:
               body.customSystemPrompt !== undefined
@@ -732,6 +756,7 @@ export async function startStudioServer(
             systemPromptMode: body.systemPromptMode ?? cfg.systemPromptMode,
             includeEditProtocol: body.includeEditProtocol ?? cfg.includeEditProtocol,
             includeBuiltInRisuSpec: body.includeBuiltInRisuSpec ?? cfg.includeBuiltInRisuSpec,
+            bundledRefsMarkdown: loadedRefs.markdown,
           });
           const completion = await callAiProvider(
             cfg,

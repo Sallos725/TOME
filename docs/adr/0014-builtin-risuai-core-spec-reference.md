@@ -21,8 +21,10 @@ TOME Studio의 내장 AI 어시스턴트를 사용해 RisuAI 캐릭터 카드·�
 2. **명시적 ON/OFF 토글 (`includeBuiltInRisuSpec`, 기본값 `true`)**:
    - `~/.tome/ai-config.json`에 `includeBuiltInRisuSpec` 불리언 설정을 영속화하고, AI 설정 화면(`AiSettingsModal`) 및 실시간 채팅 시스템 프롬프트 드로어(`AiChatPanel`)에서 `ON`/`OFF` 토글 및 치트시트 원문 미리보기를 제공한다.
    - `full-raw` 모드에서도 사용자가 원할 경우 `{{RISUAI_SPEC}}` 플레이스홀더로 원하는 위치에 삽입할 수 있게 지원한다.
-3. **향후 확장 여지**:
-   - 추후 외부 스킬팩 원 제작자의 명시적 허락·크레딧 조건이 확정되면 별도 확장 문서 또는 선택 번들로 깔끔히 추가할 수 있도록 `risuai-spec.ts` 경계를 유지한다.
+3. **원 제작자 허가 기반 `risu-devkit` 심화 문법 레퍼런스 10종 온디맨드 번들 (`packages/studio/skills/risu-devkit/`)**:
+   - `risu-devkit` 원 제작자의 명시적 허가를 받아 순수 RisuAI 문법 마크다운 문서 10종(`cbs-quick-ref.md`, `lorebook.md`, `regex.md`, `module.md`, `character-fields.md`, `core-patterns.md`, `html-css.md`, `lua.md`, `triggers.md`, `interop.md`)만 선별 내장한다(비-Git 수동 백업 규칙 `SKILL.md`·`assets/build.ps1` 및 Python `scripts/` 제외).
+   - 기본값은 빈 배열(`selectedRisuRefs: []`)로 토큰 오버헤드를 0으로 유지하고, 사용자가 AI 설정 또는 채팅 프롬프트 드로어에서 필요한 주제만 체크(전체 선택 및 문서 원문 미리보기 포함)해 시스템 프롬프트에 선택 주입한다.
+   - 데스크톱 번들에서도 `TOME_STUDIO_SKILLS_DIR` 환경변수로 동일하게 접근하며, 크레딧 및 RPack AGPL-3.0 라이선스 고지는 루트 `LICENSE`와 `THIRD_PARTY_NOTICES.md`에 명시한다.
 
 ## Consequences
 

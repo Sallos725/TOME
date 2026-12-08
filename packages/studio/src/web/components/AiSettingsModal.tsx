@@ -98,7 +98,14 @@ export function AiSettingsModal({ inline = false, onClose, onUpdated, onToast }:
   const [systemPromptMode, setSystemPromptMode] = useState<SystemPromptMode>('append');
   const [includeEditProtocol, setIncludeEditProtocol] = useState(true);
   const [includeBuiltInRisuSpec, setIncludeBuiltInRisuSpec] = useState(true);
+  const [selectedRisuRefs, setSelectedRisuRefs] = useState<string[]>([]);
   const [showBuiltInSpecPreview, setShowBuiltInSpecPreview] = useState(false);
+  const [previewRefDoc, setPreviewRefDoc] = useState<{
+    id: string;
+    title: string;
+    content: string;
+    approxTokens: number;
+  } | null>(null);
   const [postHistoryPrompt, setPostHistoryPrompt] = useState('');
 
   // Local Agent CLI fields
@@ -128,6 +135,7 @@ export function AiSettingsModal({ inline = false, onClose, onUpdated, onToast }:
     setSystemPromptMode(cfg.systemPromptMode);
     setIncludeEditProtocol(cfg.includeEditProtocol);
     setIncludeBuiltInRisuSpec(cfg.includeBuiltInRisuSpec ?? true);
+    setSelectedRisuRefs(Array.isArray(cfg.selectedRisuRefs) ? cfg.selectedRisuRefs : []);
     setPostHistoryPrompt(cfg.postHistoryPrompt ?? '');
     setCliPreset(cfg.cliPreset);
     setCliCommand(cfg.cliCommand);
@@ -215,6 +223,7 @@ export function AiSettingsModal({ inline = false, onClose, onUpdated, onToast }:
           systemPromptMode,
           includeEditProtocol,
           includeBuiltInRisuSpec,
+          selectedRisuRefs,
           postHistoryPrompt,
           customEndpointFormat,
           customHeaders: parsedHeaders,
@@ -954,6 +963,187 @@ export function AiSettingsModal({ inline = false, onClose, onUpdated, onToast }:
               {loaded.builtInRisuSpecText}
             </pre>
           )}
+
+          {/* Bundled risu-devkit Deep Reference Topic Picker */}
+          {loaded?.bundledRisuRefs && loaded.bundledRisuRefs.some((r) => r.available) && (() => {
+            const avail = loaded.bundledRisuRefs.filter((r) => r.available);
+            const allSelected =
+              avail.length > 0 && avail.every((r) => selectedRisuRefs.includes(r.id));
+            const selectedTok = avail
+              .filter((r) => selectedRisuRefs.includes(r.id))
+              .reduce((acc, r) => acc + r.approxTokens, 0);
+
+            const toggleTopic = (id: string) => {
+              preserveScroll(() => {
+                setSelectedRisuRefs((prev) =>
+                  prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id],
+                );
+              });
+            };
+
+            const toggleAllTopics = () => {
+              preserveScroll(() => {
+                setSelectedRisuRefs(allSelected ? [] : avail.map((r) => r.id));
+              });
+            };
+
+            const openPreview = async (id: string, label: string) => {
+              if (previewRefDoc?.id === id) {
+                preserveScroll(() => setPreviewRefDoc(null));
+                return;
+              }
+              const resp = await fetch(`/api/risu-refs/${encodeURIComponent(id)}`, {
+                cache: 'no-store',
+              });
+              if (resp.ok) {
+                const doc = (await resp.json()) as { content: string; approxTokens: number };
+                preserveScroll(() =>
+                  setPreviewRefDoc({
+                    id,
+                    title: label,
+                    content: doc.content,
+                    approxTokens: doc.approxTokens,
+                  }),
+                );
+              }
+            };
+
+            return (
+              <div
+                style={{
+                  marginBottom: 10,
+                  padding: 10,
+                  borderRadius: 8,
+                  border: '1px solid var(--border)',
+                  background: 'var(--surface)',
+                }}
+              >
+                <div
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    gap: 8,
+                    flexWrap: 'wrap',
+                    marginBottom: 8,
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                    <strong style={{ fontSize: 12 }}>
+                      risu-devkit 심화 레퍼런스 선택 주입
+                    </strong>
+                    <span className="badge badge-mono">
+                      {selectedRisuRefs.length}/{avail.length}
+                      {selectedTok > 0 ? ` · ~${selectedTok.toLocaleString()}t` : ''}
+                    </span>
+                  </div>
+                  <label className="checkbox-label" style={{ fontWeight: 600 }}>
+                    <input
+                      type="checkbox"
+                      checked={allSelected}
+                      onChange={toggleAllTopics}
+                    />
+                    <span>전체 선택</span>
+                  </label>
+                </div>
+
+                <div
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
+                    gap: 6,
+                  }}
+                >
+                  {avail.map((ref) => {
+                    const checked = selectedRisuRefs.includes(ref.id);
+                    return (
+                      <div
+                        key={ref.id}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: 6,
+                          padding: '6px 8px',
+                          borderRadius: 7,
+                          border: `1px solid ${checked ? 'var(--accent-border)' : 'var(--border)'}`,
+                          background: checked ? 'var(--accent-soft)' : 'var(--bg)',
+                        }}
+                      >
+                        <label
+                          className="checkbox-label"
+                          style={{ flex: 1, minWidth: 0 }}
+                          title={ref.descKo}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() => toggleTopic(ref.id)}
+                          />
+                          <span
+                            style={{
+                              overflow: 'hidden',
+                              textOverflow: 'ellipsis',
+                              whiteSpace: 'nowrap',
+                              fontWeight: checked ? 600 : 500,
+                            }}
+                          >
+                            {ref.labelKo}
+                          </span>
+                        </label>
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm"
+                          style={{ padding: '2px 6px', fontSize: 10.5 }}
+                          onClick={() => void openPreview(ref.id, ref.labelKo)}
+                          title={`${ref.filename} 원문 미리보기`}
+                        >
+                          ~{Math.round(ref.approxTokens / 100) / 10}k
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {previewRefDoc && (
+                  <div style={{ marginTop: 8 }}>
+                    <div
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        marginBottom: 4,
+                        fontSize: 11.5,
+                        color: 'var(--text-muted)',
+                      }}
+                    >
+                      <strong>
+                        {previewRefDoc.title} (~{previewRefDoc.approxTokens.toLocaleString()} tok)
+                      </strong>
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-sm"
+                        style={{ padding: '2px 6px', fontSize: 11 }}
+                        onClick={() => preserveScroll(() => setPreviewRefDoc(null))}
+                      >
+                        닫기
+                      </button>
+                    </div>
+                    <pre
+                      className="code-block mono"
+                      style={{ maxHeight: 220, overflowY: 'auto', fontSize: 11 }}
+                    >
+                      {previewRefDoc.content}
+                    </pre>
+                  </div>
+                )}
+
+                <div style={{ marginTop: 6, fontSize: 11, color: 'var(--text-subtle)' }}>
+                  원 제작자 허가 하에 내장된 risu-devkit 순수 문법 문서입니다 (필요한 주제만 체크하면 토큰을 절약할 수 있습니다).
+                </div>
+              </div>
+            );
+          })()}
 
           <div className="field-group" style={{ marginBottom: 8 }}>
             <label className="field-label">{t('aiSystemPromptModeLabel')}</label>

@@ -108,8 +108,15 @@ tome import ./existing.charx --out ./imported-bot
 ## 로드맵
 
 - [x] **M1 — Core + CLI (afterglow 재현)**: `bot.yaml` 선언형 규칙 엔진(레거시 `heading-blocks` + frontmatter), 출처 추적(`tome explain`), 린터(`--json`), `tome probe`, V3 `.json`·`lorebook_export.json`·정규식 export, afterglow `4555357` 구조적 동등성 검증 통과
-- [x] **M1.5 — 패키징 (`.charx` · `.module.charx` · 호환 `.risum`)**: MIT `rpack` 코덱 + 순수 TS 결정적 ZIP + CCv3 `.charx` / `kind: module` `.module.charx` 패키저(에셋·`x_meta`·내장 `module.risum`), CLI `--charx`/`--module-charx`/`--risum` 플래그, Studio 원클릭 패키지 다운로드([ADR-0010](./docs/adr/0010-charx-and-module-charx-packaging.md))
+- [x] **M1.5 — 패키징 (`.charx` · `.module.charx` · 호환 `.risum`)**: AGPL-3.0 `rpack` 코덱 + 순수 TS 결정적 ZIP + CCv3 `.charx` / `kind: module` `.module.charx` 패키저(에셋·`x_meta`·내장 `module.risum`), CLI `--charx`/`--module-charx`/`--risum` 플래그, Studio 원클릭 패키지 다운로드([ADR-0010](./docs/adr/0010-charx-and-module-charx-packaging.md))
 - [x] **M2 — Git-native 봇 제작 IDE (`tome studio`)**: 3단 제작 작업대(탐색기·편집기·상시 Live HUD/프로브 독), 최소 diff 역기록(카드 메타·로어북·퍼메·정규식 폼·CSS·토글), 드래그/줌 관계 캔버스, SSOT/ADR/Skills 거버넌스 허브, AI API 채팅·Diff 승인(키 로컬 격리 `~/.tome/`), Git 워킹트리 Diff·히스토리·원자적 커밋, 다중 프로젝트 스위처, 한국어 기본(`KO/EN`) i18n, CI + 멀티아키텍처 Docker ([ADR-0006](./docs/adr/0006-studio-authoring-ide-and-minimal-diff-writeback.md) ~ [ADR-0009](./docs/adr/0009-git-panel-workspace-registry-and-ci-container.md))
 - [x] **M3 — 통합 설정·BPE 토크나이저·임포트·정합성 감사 & 데스크톱 번들**: Catppuccin Mocha 기본 테마 + 통합 `⚙️ 설정` 화면, `o200k`/`cl100k` 순수 JS BPE 토크나이저(`--tokenizer`), `tome init` 스캐폴딩 & `tome import`(`.charx`/`.module.charx`/`.risum`/V3 `.json`), `world/`↔`bot/` Docs Sync & 로스터 매트릭스, Git Worktree 스위처, Tauri v2 Windows `.exe` / macOS `.dmg` 번들 및 CI 워크플로우 ([ADR-0013](./docs/adr/0013-m3-settings-bpe-tokenizer-import-docs-sync-and-tauri-desktop.md))
 
 상세 범위와 근거는 [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md) §9를 참고하세요.
+
+---
+
+## 라이선스 & 크레딧
+
+- **License**: [`GNU AGPL-3.0`](./LICENSE) (RisuAI 외부 앱에서의 RPack `.risum` 코덱 사용 조건 준수)
+- **Third-Party Notices & Credits**: RisuAI RPack 및 원 제작자 허가로 내장된 `risu-devkit` RisuAI 문법 레퍼런스 안내는 [`THIRD_PARTY_NOTICES.md`](./THIRD_PARTY_NOTICES.md)를 참고하세요.
