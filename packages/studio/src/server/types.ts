@@ -65,7 +65,14 @@ export interface StudioWorkspaceState {
   ir: BotIR | null;
   workspaceFiles: StudioWorkspaceFiles;
   budget: BudgetScenarioReport[];
-  outputFilenames: { card: string; lorebook: string; regex: string } | null;
+  outputFilenames: {
+    card: string;
+    lorebook: string;
+    regex: string;
+    charx?: string;
+    moduleCharx?: string;
+    risum?: string;
+  } | null;
   lastBuild: StudioBuildOutcome | null;
   updatedAt: string;
 }

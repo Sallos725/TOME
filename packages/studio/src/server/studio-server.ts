@@ -285,8 +285,17 @@ export async function startStudioServer(
         };
       };
 
+      const sanitizeIrForTransport = (ir: BotIR | null): BotIR | null => {
+        if (!ir) return null;
+        if (ir.assets.length === 0) return ir;
+        return {
+          ...ir,
+          assets: ir.assets.map((a) => ({ ...a, bytes: new Uint8Array(0) })),
+        };
+      };
+
       if (!compiled.hasErrors && compiled.ir) {
-        lastValidIr = compiled.ir;
+        lastValidIr = sanitizeIrForTransport(compiled.ir);
         nextState = {
           revision: myRevision,
           targetDir,
@@ -295,8 +304,8 @@ export async function startStudioServer(
           buildEnabled: true,
           diagnostics: compiled.diagnostics,
           summary: compiled.summary,
-          ir: compiled.ir,
-          workspaceFiles: extractWorkspaceFiles(compiled.ir),
+          ir: lastValidIr,
+          workspaceFiles: extractWorkspaceFiles(lastValidIr),
           budget: computeBudgetReport(compiled.ir),
           outputFilenames: compiled.outputFilenames,
           lastBuild,
@@ -912,7 +921,76 @@ export async function startStudioServer(
         return;
       }
 
+      if (pathname === '/api/export' && req.method === 'GET') {
+        const format = reqUrl.searchParams.get('format') ?? 'auto';
+        if (!['auto', 'charx', 'module-charx', 'risum'].includes(format)) {
+          sendJson(res, 400, { error: `Unsupported export format "${format}"` });
+          return;
+        }
+        const latest = await refresh();
+        if (!latest.buildEnabled || latest.status !== 'valid') {
+          sendJson(res, 400, {
+            error: latest.operationalError ?? 'Export blocked by validation errors',
+          });
+          return;
+        }
+        try {
+          const loaded = await readStudioWorkspaceSnapshot(targetDir);
+          const preManifest = parseManifest(loaded.snapshot.manifestRaw, 'bot.yaml');
+          if (preManifest.hasBlockingError || !preManifest.manifest) {
+            throw new Error('Manifest validation failed');
+          }
+          const resolvedFormat =
+            format === 'auto'
+              ? preManifest.manifest.kind === 'module'
+                ? 'module-charx'
+                : 'charx'
+              : format;
+          const ts = resolveStudioTimestamp(
+            targetDir,
+            preManifest.manifest.build?.timestamp,
+          );
+          const compiled = compileProject(loaded.snapshot, {
+            timestamp: ts.timestamp,
+            timestampWarning: ts.warning,
+            includeCharx: resolvedFormat === 'charx',
+            includeModuleCharx: resolvedFormat === 'module-charx',
+            includeRisum: resolvedFormat === 'risum',
+          });
+          const artifact = compiled.artifacts?.find((a) => a.kind === resolvedFormat);
+          if (compiled.hasErrors || !artifact) {
+            throw new Error(`Failed to generate ${resolvedFormat} artifact`);
+          }
+          const payload =
+            typeof artifact.content === 'string'
+              ? Buffer.from(artifact.content, 'utf8')
+              : Buffer.from(artifact.content);
+          const safeAscii = artifact.filename.replace(/[^\x20-\x7e"]/g, '_').replace(/"/g, '');
+          const encodedName = encodeURIComponent(artifact.filename);
+          res.writeHead(200, {
+            'Content-Type': 'application/octet-stream',
+            'Content-Length': String(payload.length),
+            'Content-Disposition': `attachment; filename="${safeAscii}"; filename*=UTF-8''${encodedName}`,
+            'Cache-Control': 'no-store',
+          });
+          res.end(payload);
+        } catch (err) {
+          sendJson(res, 500, {
+            error: err instanceof Error ? err.message : String(err),
+          });
+        }
+        return;
+      }
+
       if (pathname === '/api/build' && req.method === 'POST') {
+        const rawBuildOpts = await readJsonBody(req).catch(() => ({}));
+        const buildOpts = (rawBuildOpts && typeof rawBuildOpts === 'object'
+          ? rawBuildOpts
+          : {}) as {
+          includeCharx?: boolean;
+          includeModuleCharx?: boolean;
+          includeRisum?: boolean;
+        };
         // Revalidate current disk files before writing any artifact (§8 M2 refresh contract)
         const latest = await refresh();
         if (!latest.buildEnabled || latest.status !== 'valid') {
@@ -942,6 +1020,9 @@ export async function startStudioServer(
           const compiled = compileProject(loaded.snapshot, {
             timestamp: ts.timestamp,
             timestampWarning: ts.warning,
+            includeCharx: Boolean(buildOpts.includeCharx),
+            includeModuleCharx: Boolean(buildOpts.includeModuleCharx),
+            includeRisum: Boolean(buildOpts.includeRisum),
           });
           if (compiled.hasErrors || !compiled.artifacts) {
             throw new Error('Validation failed during build');
