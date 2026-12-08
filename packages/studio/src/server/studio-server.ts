@@ -90,8 +90,9 @@ import {
   writeWorkspaceTextFile,
 } from './writeback.js';
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const DEFAULT_WEB_DIST = path.resolve(__dirname, '..', 'web');
+const DEFAULT_WEB_DIST = process.env.TOME_STUDIO_WEB_DIR?.trim()
+  ? path.resolve(process.env.TOME_STUDIO_WEB_DIR.trim())
+  : path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'web');
 
 const MIME_TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
