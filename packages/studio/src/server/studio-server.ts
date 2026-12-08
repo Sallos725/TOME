@@ -40,6 +40,8 @@ import {
   listGitWorktrees,
 } from './git-service.js';
 import {
+  getDefaultImportBaseDir,
+  importPackageToWorkspace,
   initStarterWorkspace,
   listWorkspaces,
   registerWorkspacePath,
@@ -143,6 +145,23 @@ async function readJsonBody(req: IncomingMessage): Promise<unknown> {
   const text = Buffer.concat(chunks).toString('utf8').trim();
   if (!text) return {};
   return JSON.parse(text);
+}
+
+const MAX_IMPORT_UPLOAD_BYTES = 200 * 1024 * 1024; // 200 MiB safety limit for portrait-heavy .charx
+
+async function readBinaryBody(req: IncomingMessage, maxBytes = MAX_IMPORT_UPLOAD_BYTES): Promise<Uint8Array> {
+  const chunks: Buffer[] = [];
+  let total = 0;
+  for await (const chunk of req) {
+    const buf = typeof chunk === 'string' ? Buffer.from(chunk) : chunk;
+    total += buf.byteLength;
+    if (total > maxBytes) {
+      throw new Error(`Uploaded file exceeds maximum allowed size (${Math.round(maxBytes / (1024 * 1024))} MiB)`);
+    }
+    chunks.push(buf);
+  }
+  const merged = Buffer.concat(chunks);
+  return new Uint8Array(merged.buffer, merged.byteOffset, merged.byteLength);
 }
 
 export async function startStudioServer(
@@ -869,7 +888,11 @@ export async function startStudioServer(
       // --- Multi-Project Workspace Registry & Hot-Switching ---
       if (pathname === '/api/workspaces' && req.method === 'GET') {
         const workspaces = await listWorkspaces(targetDir);
-        sendJson(res, 200, { current: targetDir, workspaces });
+        sendJson(res, 200, {
+          current: targetDir,
+          defaultImportBaseDir: getDefaultImportBaseDir(),
+          workspaces,
+        });
         return;
       }
 
@@ -928,6 +951,35 @@ export async function startStudioServer(
           const nextState = await switchWorkspace(created.path);
           const workspaces = await listWorkspaces(targetDir);
           sendJson(res, 200, { ok: true, created, state: nextState, workspaces });
+        } catch (err) {
+          sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : String(err) });
+        }
+        return;
+      }
+
+      if (pathname === '/api/workspaces/import' && req.method === 'POST') {
+        try {
+          const filename = reqUrl.searchParams.get('filename')?.trim() || '';
+          const directory = reqUrl.searchParams.get('directory')?.trim() || undefined;
+          const idOverride = reqUrl.searchParams.get('id')?.trim() || undefined;
+          const force = reqUrl.searchParams.get('force') === '1' || reqUrl.searchParams.get('force') === 'true';
+          const initGit = reqUrl.searchParams.get('initGit') !== '0' && reqUrl.searchParams.get('initGit') !== 'false';
+          if (!filename) {
+            sendJson(res, 400, { ok: false, error: 'Missing ?filename= query parameter' });
+            return;
+          }
+          const bytes = await readBinaryBody(req);
+          const imported = await importPackageToWorkspace({
+            filename,
+            bytes,
+            directory,
+            idOverride,
+            force,
+            initGit,
+          });
+          const nextState = await switchWorkspace(imported.path);
+          const workspaces = await listWorkspaces(targetDir);
+          sendJson(res, 200, { ok: true, imported, state: nextState, workspaces });
         } catch (err) {
           sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : String(err) });
         }

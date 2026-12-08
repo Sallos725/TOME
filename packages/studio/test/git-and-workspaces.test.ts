@@ -215,4 +215,67 @@ build: { timestamp: fixed:0 }
     expect(wt.isGitRepo).toBe(false);
     expect(wt.worktrees).toEqual([]);
   });
+
+  it('imports a .charx package via POST /api/workspaces/import and hot-switches Studio into it', async () => {
+    const tmp = await makeTempDir('tome-studio-import-');
+    process.env.TOME_CONFIG_DIR = path.join(tmp, '.tome-config');
+
+    const srcRepo = path.join(tmp, 'src-bot');
+    await mkdir(path.join(srcRepo, 'lore'), { recursive: true });
+    await writeFile(
+      path.join(srcRepo, 'lore/01-hero.md'),
+      `---\nid: hero\nname: 아리아\nkeys: [아리아, aria]\norder: 600\n---\n주인공 설정입니다.\n`,
+      'utf8',
+    );
+    await writeFile(
+      path.join(srcRepo, 'bot.yaml'),
+      `schemaVersion: 1
+kind: card
+id: aria-card
+card:
+  name: Aria Card
+sources:
+  - id: lore
+    files: lore/*.md
+    format: frontmatter
+build: { timestamp: fixed:0 }
+`,
+      'utf8',
+    );
+
+    const srv = await startStudioServer({ targetDir: srcRepo, port: 0, watch: false });
+    runningServers.push(srv);
+
+    // Export .charx from source workspace
+    const exportRes = await fetch(`${srv.url}/api/export?format=charx`);
+    expect(exportRes.status).toBe(200);
+    const charxBytes = new Uint8Array(await exportRes.arrayBuffer());
+    expect(charxBytes.byteLength).toBeGreaterThan(100);
+
+    // Import the .charx into a fresh destination directory via Studio API
+    const destDir = path.join(tmp, 'imported-aria');
+    const params = new URLSearchParams({
+      filename: 'aria-card.charx',
+      directory: destDir,
+      initGit: '0',
+    });
+    const importRes = await fetch(`${srv.url}/api/workspaces/import?${params.toString()}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/octet-stream' },
+      body: charxBytes,
+    });
+    expect(importRes.status).toBe(200);
+    const importJson = (await importRes.json()) as {
+      ok: boolean;
+      imported: { name: string; path: string; kind: string; summary: { entries: number } };
+      state: { status: string; targetDir: string; ir: { card: { name: string } } };
+    };
+    expect(importJson.ok).toBe(true);
+    expect(importJson.imported.name).toBe('Aria Card');
+    expect(importJson.imported.kind).toBe('card');
+    expect(importJson.imported.summary.entries).toBe(1);
+    expect(importJson.state.status).toBe('valid');
+    expect(importJson.state.ir.card.name).toBe('Aria Card');
+    expect(path.resolve(srv.getState().targetDir)).toBe(path.resolve(destDir));
+  });
 });

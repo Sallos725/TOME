@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import { parseManifest } from '@tome/core';
+import { importRisuPackageToFiles, parseManifest } from '@tome/core';
 import { getLocalTomeConfigDir } from './ai-config.js';
 
 const execFileAsync = promisify(execFile);
@@ -28,6 +28,29 @@ export interface InitWorkspaceRequest {
   id: string;
   name: string;
   initGit?: boolean;
+}
+
+export interface ImportWorkspacePackageRequest {
+  filename: string;
+  bytes: Uint8Array;
+  directory?: string;
+  idOverride?: string;
+  force?: boolean;
+  initGit?: boolean;
+}
+
+type ImportedProjectResult = ReturnType<typeof importRisuPackageToFiles>;
+
+export interface ImportWorkspacePackageResult {
+  path: string;
+  id: string;
+  name: string;
+  kind: ImportedProjectResult['kind'];
+  summary: ImportedProjectResult['summary'];
+}
+
+export function getDefaultImportBaseDir(): string {
+  return path.join(getLocalTomeConfigDir(), 'workspaces');
 }
 
 function getWorkspacesFilePath(): string {
@@ -241,4 +264,99 @@ build:
 
   await registerWorkspacePath(absDir, name);
   return { path: absDir, name };
+}
+
+function pickAvailableImportDir(baseDir: string, slug: string): string {
+  const safeSlug = slug.replace(/[^A-Za-z0-9._-]/g, '-') || 'imported-bot';
+  let candidate = path.join(baseDir, safeSlug);
+  let suffix = 2;
+  while (existsSync(path.join(candidate, 'bot.yaml')) && suffix < 1000) {
+    candidate = path.join(baseDir, `${safeSlug}-${suffix}`);
+    suffix++;
+  }
+  return candidate;
+}
+
+function assertInsideImportDest(rootDir: string, rel: string): string {
+  const normalized = rel.replace(/\\/g, '/').replace(/^\/+/, '');
+  const abs = path.resolve(rootDir, normalized);
+  if (abs !== rootDir && !abs.startsWith(`${rootDir}${path.sep}`)) {
+    throw new Error(`Unsafe relative path in package: "${rel}"`);
+  }
+  return abs;
+}
+
+/**
+ * Imports a RisuAI package (.charx, .module.charx, .risum, or CCv3 .json) into a
+ * Git-native TOME Markdown workspace and registers it in ~/.tome/workspaces.json.
+ */
+export async function importPackageToWorkspace(
+  req: ImportWorkspacePackageRequest,
+): Promise<ImportWorkspacePackageResult> {
+  const filename = req.filename.trim();
+  if (!filename) {
+    throw new Error('Missing package filename');
+  }
+  if (!req.bytes || req.bytes.byteLength === 0) {
+    throw new Error('Uploaded package file is empty');
+  }
+
+  const imported = importRisuPackageToFiles({
+    filename,
+    bytes: req.bytes,
+    idOverride: req.idOverride?.trim() || undefined,
+  });
+
+  const explicitDir = req.directory?.trim();
+  const absDir = explicitDir
+    ? path.resolve(explicitDir)
+    : pickAvailableImportDir(getDefaultImportBaseDir(), imported.id);
+
+  if (!req.force && existsSync(path.join(absDir, 'bot.yaml'))) {
+    throw new Error(`Directory "${absDir}" already contains a bot.yaml. Enable overwrite or choose another directory.`);
+  }
+
+  await mkdir(absDir, { recursive: true });
+  for (const [rel, content] of Object.entries(imported.textFiles)) {
+    const abs = assertInsideImportDest(absDir, rel);
+    await mkdir(path.dirname(abs), { recursive: true });
+    await writeFile(abs, content, 'utf8');
+  }
+  for (const [rel, bytes] of Object.entries(imported.binaryFiles)) {
+    const abs = assertInsideImportDest(absDir, rel);
+    await mkdir(path.dirname(abs), { recursive: true });
+    await writeFile(abs, bytes);
+  }
+
+  if (req.initGit && !existsSync(path.join(absDir, '.git'))) {
+    try {
+      await execFileAsync('git', ['init'], { cwd: absDir });
+      await execFileAsync('git', ['add', '.'], { cwd: absDir });
+      await execFileAsync(
+        'git',
+        ['commit', '-m', `chore: import ${imported.kind} "${imported.name}" from ${path.basename(filename)}`],
+        {
+          cwd: absDir,
+          env: {
+            ...process.env,
+            GIT_AUTHOR_NAME: process.env.GIT_AUTHOR_NAME || 'TOME Studio',
+            GIT_AUTHOR_EMAIL: process.env.GIT_AUTHOR_EMAIL || 'studio@tome.local',
+            GIT_COMMITTER_NAME: process.env.GIT_COMMITTER_NAME || 'TOME Studio',
+            GIT_COMMITTER_EMAIL: process.env.GIT_COMMITTER_EMAIL || 'studio@tome.local',
+          },
+        },
+      );
+    } catch {
+      // Git binary may be unavailable on fresh Windows machines; imported workspace still works
+    }
+  }
+
+  await registerWorkspacePath(absDir, imported.name);
+  return {
+    path: absDir,
+    id: imported.id,
+    name: imported.name,
+    kind: imported.kind,
+    summary: imported.summary,
+  };
 }
