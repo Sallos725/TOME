@@ -101,7 +101,7 @@ function extractTagKind(inner: string): { kind: 'open' | 'close' | 'else' | 'inl
   if (trimmed === ':else') {
     return { kind: 'else', name: ':else', rawHead: ':else' };
   }
-  if (trimmed.startsWith('/')) {
+  if (trimmed.startsWith('/') && !trimmed.startsWith('//')) {
     const rest = trimmed.slice(1).trim();
     return { kind: 'close', name: normalizeCbsTagName(rest), rawHead: trimmed };
   }

@@ -11,3 +11,4 @@ export * from './resolver.js';
 export * from './tokenizer.js';
 export * from './cbs.js';
 export * from './probe.js';
+export * from './linter.js';
