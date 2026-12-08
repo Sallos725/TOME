@@ -1,7 +1,10 @@
+import { inflateSync } from 'fflate';
+
 /**
- * Pure TypeScript deterministic ZIP archiver & reader (STORE / method 0).
+ * Pure TypeScript deterministic ZIP archiver (STORE / method 0) & reader
+ * supporting both STORE (method 0) and DEFLATE (method 8, as emitted by RisuAI/fflate).
  *
- * Zero Node or external dependencies (ADR-0001, ADR-0010).
+ * Zero Node dependencies (ADR-0001, ADR-0010).
  * Uses UTF-8 filename flag (0x0800), IEEE CRC-32, and UTC DOS timestamps
  * derived from the deterministic build timestamp.
  */
@@ -233,8 +236,17 @@ export function readZipEntries(bytes: Uint8Array): Map<string, ZipEntry> {
     const dataStart = localOffset + 30 + localNameLen + localExtraLen;
     const rawData = bytes.slice(dataStart, dataStart + compSize);
 
+    let data: Uint8Array;
     if (method === 0) {
-      const actualCrc = crc32(rawData);
+      data = rawData;
+    } else if (method === 8) {
+      data = inflateSync(rawData);
+    } else {
+      throw new Error(`Unsupported ZIP compression method ${method} for entry "${name}"`);
+    }
+
+    if (expectedCrc !== 0 || data.length > 0) {
+      const actualCrc = crc32(data);
       if (actualCrc !== expectedCrc) {
         throw new Error(`CRC-32 mismatch for ZIP entry "${name}"`);
       }
@@ -242,7 +254,7 @@ export function readZipEntries(bytes: Uint8Array): Map<string, ZipEntry> {
 
     result.set(name, {
       name,
-      data: rawData,
+      data,
       crc32: expectedCrc,
       compressionMethod: method,
     });
