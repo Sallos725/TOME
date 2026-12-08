@@ -22,7 +22,7 @@ import {
   resolveBuildTimestamp,
 } from './workspace.js';
 
-export const TOME_CLI_VERSION = '0.1.0';
+export const TOME_CLI_VERSION = '1.0.0';
 
 export interface CliIo {
   cwd: string;

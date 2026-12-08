@@ -216,7 +216,7 @@ async function buildMcpContextBundle(
   };
 }
 
-export function createMcpHandler(defaultTargetDir: string, serverVersion = '0.1.0') {
+export function createMcpHandler(defaultTargetDir: string, serverVersion = '1.0.0') {
   const resolveTarget = (args: Record<string, unknown> | undefined): string => {
     const raw = typeof args?.targetDir === 'string' && args.targetDir.trim()
       ? args.targetDir.trim()
@@ -517,7 +517,7 @@ export function createMcpHandler(defaultTargetDir: string, serverVersion = '0.1.
 
 export async function runMcpStdioServer(
   defaultTargetDir: string,
-  serverVersion = '0.1.0',
+  serverVersion = '1.0.0',
 ): Promise<void> {
   const handle = createMcpHandler(defaultTargetDir, serverVersion);
   const rl = readline.createInterface({

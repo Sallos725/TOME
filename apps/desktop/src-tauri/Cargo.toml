@@ -1,6 +1,6 @@
 [package]
 name = "tome-studio-desktop"
-version = "0.1.1"
+version = "1.0.0"
 description = "TOME Studio — Git-native RisuAI Bot Authoring IDE"
 authors = ["TOME Contributors"]
 edition = "2021"
