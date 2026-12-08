@@ -85,6 +85,9 @@ tome studio --target /home/grantkim725/orca/workspaces/afterglow/arapaima
 
 ## 로드맵
 
-- [ ] **M1 — 규격 확정 & Core + CLI**: `bot.yaml` / Frontmatter 스키마, 레거시 주석 어댑터(`afterglow` 호환), 린터, 토큰 예산, V3 `.json` + `.charx` 컴파일러
-- [ ] **M2 — Local Web Studio MVP**: 파일 워처(SSE/WS), Health & Build 대시보드, Live Lab(키워드 발동 시뮬레이터 + HUD/CSS 핫리로드 프리뷰)
-- [ ] **M3 — 군상극 워크플로우 & 확장**: Roster 매트릭스·관계망 그래프, `world/`↔`bot/` 정합성 뷰, `.risum` 모듈 빌드, `tome init` 스캐폴딩, Orca 워크트리 전환기
+- [ ] **M1 — Core + CLI (afterglow 재현)**: `bot.yaml` 선언형 규칙 엔진(레거시 `heading-blocks` + frontmatter), 출처 추적(`tome explain`), 린터(`--json`), `tome probe`, V3 `.json`·`lorebook_export.json`·정규식 export, afterglow 구조적 동등성 검증
+- [ ] **M1.5 — 패키징**: `.risum` 인코더(rpack 치환표 확보 후) → `.charx`(에셋 포함)
+- [ ] **M2 — Local Web Studio MVP (읽기 전용)**: 파일 워처(WS), Health & Build 대시보드, Live Lab(키워드 발동 시뮬레이터 + HUD/CSS 프리뷰), Provenance 패널
+- [ ] **M3 — 군상극 워크플로우 & 확장**: Roster 매트릭스·관계망 그래프, `world/`↔`bot/` 정합성 뷰, `kind: module`, `tome init` 스캐폴딩, Orca 워크트리 전환기
+
+상세 범위와 근거는 [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md) §9를 참고하세요.
