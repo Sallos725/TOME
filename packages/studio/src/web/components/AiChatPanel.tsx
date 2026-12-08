@@ -61,6 +61,9 @@ export function AiChatPanel({
   const [includeBuiltInRisuSpec, setIncludeBuiltInRisuSpec] = useState(
     aiConfig?.includeBuiltInRisuSpec ?? true,
   );
+  const [selectedRisuRefs, setSelectedRisuRefs] = useState<string[]>(
+    aiConfig?.selectedRisuRefs ?? [],
+  );
   const [postHistoryPrompt, setPostHistoryPrompt] = useState(
     aiConfig?.postHistoryPrompt ?? '',
   );
@@ -72,12 +75,14 @@ export function AiChatPanel({
     setSystemPromptMode(aiConfig.systemPromptMode);
     setIncludeEditProtocol(aiConfig.includeEditProtocol);
     setIncludeBuiltInRisuSpec(aiConfig.includeBuiltInRisuSpec ?? true);
+    setSelectedRisuRefs(Array.isArray(aiConfig.selectedRisuRefs) ? aiConfig.selectedRisuRefs : []);
     setPostHistoryPrompt(aiConfig.postHistoryPrompt ?? '');
   }, [
     aiConfig?.customSystemPrompt,
     aiConfig?.systemPromptMode,
     aiConfig?.includeEditProtocol,
     aiConfig?.includeBuiltInRisuSpec,
+    aiConfig?.selectedRisuRefs?.join(','),
     aiConfig?.postHistoryPrompt,
   ]);
 
@@ -92,6 +97,7 @@ export function AiChatPanel({
           systemPromptMode,
           includeEditProtocol,
           includeBuiltInRisuSpec,
+          selectedRisuRefs,
           postHistoryPrompt,
         }),
       });
@@ -156,6 +162,7 @@ export function AiChatPanel({
           systemPromptMode,
           includeEditProtocol,
           includeBuiltInRisuSpec,
+          selectedRisuRefs,
           postHistoryPrompt,
         }),
       });
@@ -331,6 +338,60 @@ export function AiChatPanel({
               </div>
             )}
           </div>
+
+          {/* Quick Topic Chips for Bundled risu-devkit Deep References */}
+          {aiConfig?.bundledRisuRefs && aiConfig.bundledRisuRefs.some((r) => r.available) && (
+            <div style={{ marginBottom: 6 }}>
+              <div
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  fontSize: 11,
+                  color: 'var(--text-muted)',
+                  marginBottom: 4,
+                }}
+              >
+                <span>risu-devkit 심화 참조 ({selectedRisuRefs.length} 선택)</span>
+                {selectedRisuRefs.length > 0 && (
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    style={{ padding: '1px 5px', fontSize: 10.5 }}
+                    onClick={() => setSelectedRisuRefs([])}
+                  >
+                    전체 해제
+                  </button>
+                )}
+              </div>
+              <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+                {aiConfig.bundledRisuRefs
+                  .filter((r) => r.available)
+                  .map((ref) => {
+                    const active = selectedRisuRefs.includes(ref.id);
+                    return (
+                      <button
+                        key={ref.id}
+                        type="button"
+                        className="toggle-btn"
+                        style={{ padding: '2px 7px', fontSize: 10.5 }}
+                        aria-pressed={active}
+                        title={`${ref.descKo} (~${ref.approxTokens.toLocaleString()} tok)`}
+                        onClick={() =>
+                          setSelectedRisuRefs((prev) =>
+                            prev.includes(ref.id)
+                              ? prev.filter((x) => x !== ref.id)
+                              : [...prev, ref.id],
+                          )
+                        }
+                      >
+                        {ref.labelKo}: {active ? 'ON' : 'OFF'}
+                      </button>
+                    );
+                  })}
+              </div>
+            </div>
+          )}
 
           <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', marginBottom: 6 }}>
             <button

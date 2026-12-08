@@ -89,8 +89,12 @@ const esmRequireBanner =
   'const require = __tomeCreateRequire(import.meta.url);\n';
 writeFileSync(outBundle, esmRequireBanner + rawBundle, 'utf8');
 
-// Copy built Studio SPA assets beside the bundled server
+// Copy built Studio SPA assets and bundled RisuAI reference docs beside the bundled server
 cpSync(webDist, path.join(serverOutDir, 'web'), { recursive: true });
+const skillsSrc = path.join(repoRoot, 'packages', 'studio', 'skills');
+if (existsSync(skillsSrc)) {
+  cpSync(skillsSrc, path.join(serverOutDir, 'skills'), { recursive: true });
+}
 
 // Copy platform Node runtime as Tauri externalBin sidecar
 const sidecarDest = path.join(

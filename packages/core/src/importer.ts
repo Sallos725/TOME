@@ -70,6 +70,15 @@ export function generateStarterProjectFiles(opts: StarterProjectOptions): Genera
 - RisuAI 정규식은 단수형 \`flag\` 필드를 사용하고, 로어북 데코레이터(\`@@\`)는 본문 최상단에 배치하세요.
 `;
 
+  const skillsMd = `# skills.md — ${name} RisuAI 제작 체크리스트
+
+- **로어북 데코레이터**: \`@@depth N\`, \`@@role system|user|assistant\`, \`@@dont_activate\`, \`@@exclude_keys\` 등은 로어북 본문 최상단에 배치합니다.
+- **CBS**: \`{{#when::...}}...{{/when}}\` 짝을 맞추며, \`{{setvar}}\`은 메시지 본문에서만 실행됩니다(정규식 \`out\` 미동작).
+- **정규식**: \`flag\`(단수형) 및 JS \`RegExp\` 문법(\`editdisplay\`/\`editoutput\`/\`editinput\`/\`editprocess\`/\`edittrans\`)을 사용합니다.
+- **토글 & 기본변수**: 토글 그룹은 \`=그룹이름=group\` ... \`==groupEnd\`, 기본변수는 \`키=값\` 형식을 따릅니다.
+- **용어**: 한국어 카드/UI에서는 "자캐" 대신 **"페소"** / **"페르소나"**를 사용합니다.
+`;
+
   if (kind === 'module') {
     const manifestObj = {
       schemaVersion: 1,
@@ -104,6 +113,7 @@ export function generateStarterProjectFiles(opts: StarterProjectOptions): Genera
       textFiles: {
         'bot.yaml': stringifyYaml(manifestObj, { lineWidth: 0 }),
         'AGENTS.md': agentsMd,
+        'skills.md': skillsMd,
         'bot/Toggles.md': `enable_${ns}=모듈 기능 활성화\n`,
         'bot/Style.css': `.${ns}-panel {\n  border-radius: 8px;\n  padding: 10px;\n}\n`,
         'bot/lorebook/01-system.md': `---\nid: ${ns}-rule\nname: 기본 시스템 지침\nkeys: [${ns}]\norder: 100\nalwaysActive: true\n---\n이 모듈의 핵심 동작 지침을 여기에 작성하세요.\n`,
@@ -146,6 +156,7 @@ export function generateStarterProjectFiles(opts: StarterProjectOptions): Genera
     textFiles: {
       'bot.yaml': stringifyYaml(manifestObj, { lineWidth: 0 }),
       'AGENTS.md': agentsMd,
+      'skills.md': skillsMd,
       'world/00_World_Bible.md': `# ${name} — 세계관 설정집 (SSOT)\n\n핵심 설정과 등장인물 개요를 여기에 정리하세요.\n`,
       'bot/Main_Description.md': `# ${name}\n\n캐릭터/세계관 메인 설명을 작성하세요.\n`,
       'bot/first_messages/01.md': `안녕하세요, {{user}}. ${name}에 오신 것을 환영합니다.\n`,

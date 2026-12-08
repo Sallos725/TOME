@@ -2,7 +2,13 @@ import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { normalizeTokenizerKind, type TokenizerKind } from '@tome/core';
-import { estimateApproxTokens, TOME_BUILTIN_RISUAI_SPEC } from './risuai-spec.js';
+import {
+  estimateApproxTokens,
+  listBundledRisuReferences,
+  normalizeSelectedRisuRefs,
+  TOME_BUILTIN_RISUAI_SPEC,
+  type BundledRisuReferenceInfo,
+} from './risuai-spec.js';
 
 export type AiProviderKind =
   | 'openai-compatible'
@@ -37,6 +43,7 @@ export interface AiStoredConfig {
   systemPromptMode: SystemPromptMode;
   includeEditProtocol: boolean;
   includeBuiltInRisuSpec: boolean;
+  selectedRisuRefs: string[];
   postHistoryPrompt: string;
   customEndpointFormat: CustomEndpointFormat;
   customHeaders: Record<string, string>;
@@ -65,6 +72,8 @@ export interface AiPublicConfig {
   systemPromptMode: SystemPromptMode;
   includeEditProtocol: boolean;
   includeBuiltInRisuSpec: boolean;
+  selectedRisuRefs: string[];
+  bundledRisuRefs: BundledRisuReferenceInfo[];
   postHistoryPrompt: string;
   defaultFullSystemPromptTemplate: string;
   builtInRisuSpecText: string;
@@ -98,6 +107,7 @@ export interface AiConfigUpdateInput {
   systemPromptMode?: SystemPromptMode;
   includeEditProtocol?: boolean;
   includeBuiltInRisuSpec?: boolean;
+  selectedRisuRefs?: string[];
   postHistoryPrompt?: string;
   customEndpointFormat?: CustomEndpointFormat;
   /** Pass headers map to replace stored custom headers, or clearCustomHeaders: true */
@@ -328,6 +338,7 @@ export async function loadAiStoredConfig(): Promise<AiStoredConfig> {
         typeof parsed.includeEditProtocol === 'boolean' ? parsed.includeEditProtocol : true,
       includeBuiltInRisuSpec:
         typeof parsed.includeBuiltInRisuSpec === 'boolean' ? parsed.includeBuiltInRisuSpec : true,
+      selectedRisuRefs: normalizeSelectedRisuRefs(parsed.selectedRisuRefs),
       postHistoryPrompt:
         typeof parsed.postHistoryPrompt === 'string' ? parsed.postHistoryPrompt : '',
       customEndpointFormat: normalizeEndpointFormat(parsed.customEndpointFormat, 'openai'),
@@ -372,6 +383,7 @@ export async function loadAiStoredConfig(): Promise<AiStoredConfig> {
       systemPromptMode: 'append',
       includeEditProtocol: true,
       includeBuiltInRisuSpec: true,
+      selectedRisuRefs: [],
       postHistoryPrompt: '',
       customEndpointFormat: 'openai',
       customHeaders: {},
@@ -416,6 +428,8 @@ export function toPublicAiConfig(cfg: AiStoredConfig): AiPublicConfig {
     systemPromptMode: cfg.systemPromptMode,
     includeEditProtocol: cfg.includeEditProtocol,
     includeBuiltInRisuSpec: cfg.includeBuiltInRisuSpec,
+    selectedRisuRefs: cfg.selectedRisuRefs,
+    bundledRisuRefs: listBundledRisuReferences(),
     postHistoryPrompt: cfg.postHistoryPrompt,
     defaultFullSystemPromptTemplate: DEFAULT_FULL_SYSTEM_PROMPT_TEMPLATE,
     builtInRisuSpecText: TOME_BUILTIN_RISUAI_SPEC,
@@ -529,6 +543,10 @@ export async function saveAiConfig(input: AiConfigUpdateInput): Promise<AiPublic
       typeof input.includeBuiltInRisuSpec === 'boolean'
         ? input.includeBuiltInRisuSpec
         : existing.includeBuiltInRisuSpec,
+    selectedRisuRefs:
+      input.selectedRisuRefs !== undefined
+        ? normalizeSelectedRisuRefs(input.selectedRisuRefs)
+        : existing.selectedRisuRefs,
     postHistoryPrompt:
       input.postHistoryPrompt !== undefined
         ? input.postHistoryPrompt

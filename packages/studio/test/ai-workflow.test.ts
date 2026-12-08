@@ -20,6 +20,10 @@ import {
   startStudioServer,
   type RunningStudioServer,
 } from '../src/server/index.js';
+import {
+  listBundledRisuReferences,
+  loadSelectedBundledRisuReferences,
+} from '../src/server/risuai-spec.js';
 
 const tempDirs: string[] = [];
 const runningServers: RunningStudioServer[] = [];
@@ -223,6 +227,20 @@ build: { timestamp: fixed:0 }
     expect(fullRawWithSpec).toContain('@@depth');
     expect(fullRawWithSpec).toContain('HEADER');
     expect(fullRawWithSpec).toContain('FOOTER');
+
+    // Bundled risu-devkit curated topics (10 pure-syntax reference docs)
+    const topics = listBundledRisuReferences();
+    expect(topics.length).toBe(10);
+    expect(topics.every((t) => t.available && t.approxTokens > 200)).toBe(true);
+    const loadedRefs = await loadSelectedBundledRisuReferences(['cbs-quick-ref', 'lorebook', 'invalid-id']);
+    expect(loadedRefs.loadedIds).toEqual(['cbs-quick-ref', 'lorebook']);
+    expect(loadedRefs.markdown).toContain('[risu-devkit: cbs-quick-ref.md]');
+    expect(loadedRefs.markdown).toContain('[risu-devkit: lorebook.md]');
+    const withDeepRefs = buildAuthoringSystemPrompt('CTX', {
+      bundledRefsMarkdown: loadedRefs.markdown,
+    });
+    expect(withDeepRefs).toContain('RISU-DEVKIT DEEP REFERENCES');
+    expect(withDeepRefs).toContain('[risu-devkit: lorebook.md]');
 
     const replaced = buildAuthoringSystemPrompt('CTX', {
       customSystemPrompt: 'You are a terse lore editor.',
