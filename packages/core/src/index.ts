@@ -12,3 +12,5 @@ export * from './tokenizer.js';
 export * from './cbs.js';
 export * from './probe.js';
 export * from './linter.js';
+export * from './emitters.js';
+export * from './compiler.js';
