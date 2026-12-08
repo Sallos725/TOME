@@ -7,6 +7,7 @@ import { NewEntryModal } from './components/NewEntryModal.js';
 import { ProblemsDrawer } from './components/ProblemsDrawer.js';
 import { RegexFileEditor } from './components/RegexFileEditor.js';
 import { RosterBoard } from './components/RosterBoard.js';
+import { SsotGovernanceHub } from './components/SsotGovernanceHub.js';
 import { TextFileEditor } from './components/TextFileEditor.js';
 import { useScrollPreservation } from './hooks/useScrollPreservation.js';
 import { useStudioState } from './hooks/useStudioState.js';
@@ -226,6 +227,19 @@ export function App() {
                 </div>
               ) : selection.kind === 'overview' ? (
                 <CardOverviewEditor state={state} onSaved={showToast} />
+              ) : selection.kind === 'governance' ? (
+                <SsotGovernanceHub
+                  state={state}
+                  onOpenDoc={(docPath, labelKey) =>
+                    setSelection({
+                      kind: 'file',
+                      path: docPath,
+                      labelKey,
+                      title: docPath.split('/').pop(),
+                    })
+                  }
+                  onToast={showToast}
+                />
               ) : selection.kind === 'file' && selection.labelKey === 'itemRegex' ? (
                 <RegexFileEditor
                   filePath={selection.path}

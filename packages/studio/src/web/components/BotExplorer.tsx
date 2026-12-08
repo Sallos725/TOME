@@ -5,7 +5,23 @@ import { useI18n } from '../i18n.js';
 
 export type ActiveSelection =
   | { kind: 'overview' }
-  | { kind: 'file'; path: string; labelKey: 'itemDescription' | 'itemCreatorNotes' | 'itemToggles' | 'itemRegex' | 'itemStyle' | 'secGreetings'; title?: string }
+  | { kind: 'governance' }
+  | {
+      kind: 'file';
+      path: string;
+      labelKey:
+        | 'itemDescription'
+        | 'itemCreatorNotes'
+        | 'itemToggles'
+        | 'itemRegex'
+        | 'itemStyle'
+        | 'secGreetings'
+        | 'itemAgentsGuide'
+        | 'itemAdr'
+        | 'itemWorldDoc'
+        | 'itemOtherDoc';
+      title?: string;
+    }
   | { kind: 'entry'; uid: string }
   | { kind: 'roster' };
 
@@ -295,6 +311,77 @@ export function BotExplorer({
         >
           <span>🕸️ {t('itemRoster')}</span>
         </button>
+
+        {/* SSOT · ADR · AI Guides */}
+        <div className="nav-section-header">{t('secGovernance')}</div>
+        <button
+          type="button"
+          className={`nav-item ${selection.kind === 'governance' ? 'active' : ''}`}
+          onClick={() => onSelect({ kind: 'governance' })}
+        >
+          <span>🧭 {t('itemGovernanceHub')}</span>
+          <span className="badge">
+            {wf.docs.agentGuides.length + wf.docs.adrs.length + wf.docs.worldDocs.length}
+          </span>
+        </button>
+
+        {wf.docs.agentGuides.map((g) => (
+          <button
+            key={g}
+            type="button"
+            className={`nav-entry ${isFileSelected(g) ? 'active' : ''}`}
+            onClick={() =>
+              onSelect({ kind: 'file', path: g, labelKey: 'itemAgentsGuide', title: g })
+            }
+          >
+            <span className="nav-entry-title">🤖 {g}</span>
+          </button>
+        ))}
+
+        {wf.docs.worldDocs.map((w) => {
+          const name = w.split('/').pop() ?? w;
+          return (
+            <button
+              key={w}
+              type="button"
+              className={`nav-entry ${isFileSelected(w) ? 'active' : ''}`}
+              onClick={() =>
+                onSelect({ kind: 'file', path: w, labelKey: 'itemWorldDoc', title: name })
+              }
+            >
+              <span className="nav-entry-title">🌍 {name}</span>
+            </button>
+          );
+        })}
+
+        {wf.docs.adrs.map((adr) => {
+          const name = adr.split('/').pop() ?? adr;
+          return (
+            <button
+              key={adr}
+              type="button"
+              className={`nav-entry ${isFileSelected(adr) ? 'active' : ''}`}
+              onClick={() =>
+                onSelect({ kind: 'file', path: adr, labelKey: 'itemAdr', title: name })
+              }
+            >
+              <span className="nav-entry-title">📐 {name}</span>
+            </button>
+          );
+        })}
+
+        {wf.docs.otherDocs.map((od) => (
+          <button
+            key={od}
+            type="button"
+            className={`nav-entry ${isFileSelected(od) ? 'active' : ''}`}
+            onClick={() =>
+              onSelect({ kind: 'file', path: od, labelKey: 'itemOtherDoc', title: od })
+            }
+          >
+            <span className="nav-entry-title">📄 {od}</span>
+          </button>
+        ))}
       </div>
     </aside>
   );
