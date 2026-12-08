@@ -688,7 +688,14 @@ export async function startStudioServer(
               activeFilePath: body.activeFilePath,
             },
           );
-          const systemPrompt = buildAuthoringSystemPrompt(bundle.markdown);
+          const systemPrompt = buildAuthoringSystemPrompt(bundle.markdown, {
+            customSystemPrompt:
+              body.customSystemPrompt !== undefined
+                ? body.customSystemPrompt
+                : cfg.customSystemPrompt,
+            systemPromptMode: body.systemPromptMode ?? cfg.systemPromptMode,
+            includeEditProtocol: body.includeEditProtocol ?? cfg.includeEditProtocol,
+          });
           const completion = await callAiProvider(
             cfg,
             systemPrompt,

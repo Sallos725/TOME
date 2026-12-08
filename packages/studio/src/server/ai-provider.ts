@@ -1,4 +1,10 @@
-import type { AiStoredConfig } from './ai-config.js';
+import { createSign } from 'node:crypto';
+import type {
+  AiStoredConfig,
+  CustomEndpointFormat,
+  SystemPromptMode,
+  VertexServiceAccount,
+} from './ai-config.js';
 
 export interface AiChatMessage {
   role: 'user' | 'assistant';
@@ -15,6 +21,31 @@ export interface AiChatCompletionResult {
   proposedEdits: ProposedFileEdit[];
   model: string;
 }
+
+export interface SystemPromptOptions {
+  customSystemPrompt?: string;
+  systemPromptMode?: SystemPromptMode;
+  includeEditProtocol?: boolean;
+}
+
+export const DEFAULT_AUTHORING_PERSONA = [
+  'You are TOME AI Authoring Assistant helping build and refine a Git-native RisuAI character card / lorebook / module repository.',
+  'Follow every rule in the provided AGENTS.md, skills.md, ADRs, and World SSOT documents.',
+  'Respond in Korean unless the user asks in another language.',
+].join('\n');
+
+export const TOME_EDIT_PROTOCOL_INSTRUCTIONS = [
+  'CRITICAL EDIT PROTOCOL:',
+  'When proposing file modifications or new files, ALWAYS explain what you changed concisely and then output each proposed file using this exact delimiter format (with the complete updated file content inside):',
+  '<<<TOME_EDIT path="relative/path/to/file.md">>>',
+  '...complete file content...',
+  '<<<END_TOME_EDIT>>>',
+  '',
+  'Rules for edits:',
+  '- Never include API keys or secrets.',
+  '- Keep edits minimal and preserve unrelated blocks/comments/formatting.',
+  '- Follow RisuAI CBS ({{#when}}...{{/when}}), lorebook decorators (@@ at top of body), and JS RegExp (`flag` singular) rules strictly.',
+].join('\n');
 
 /**
  * Parses structured file edit blocks emitted by the AI assistant:
@@ -37,122 +68,251 @@ export function parseProposedEdits(replyText: string): ProposedFileEdit[] {
   return edits;
 }
 
-export function buildAuthoringSystemPrompt(contextMarkdown: string): string {
-  return [
-    'You are TOME AI Authoring Assistant helping build and refine a Git-native RisuAI character card / lorebook / module repository.',
-    'Follow every rule in the provided AGENTS.md, skills.md, ADRs, and World SSOT documents.',
-    'Respond in Korean unless the user asks in another language.',
-    '',
-    'CRITICAL EDIT PROTOCOL:',
-    'When proposing file modifications or new files, ALWAYS explain what you changed concisely and then output each proposed file using this exact delimiter format (with the complete updated file content inside):',
-    '<<<TOME_EDIT path="relative/path/to/file.md">>>',
-    '...complete file content...',
-    '<<<END_TOME_EDIT>>>',
-    '',
-    'Rules for edits:',
-    '- Never include API keys or secrets.',
-    '- Keep edits minimal and preserve unrelated blocks/comments/formatting.',
-    '- Follow RisuAI CBS ({{#when}}...{{/when}}), lorebook decorators (@@ at top of body), and JS RegExp (`flag` singular) rules strictly.',
-    '',
-    '=== WORKSPACE CONTEXT ===',
-    contextMarkdown,
-  ].join('\n');
+export function buildAuthoringSystemPrompt(
+  contextMarkdown: string,
+  options: SystemPromptOptions = {},
+): string {
+  const custom = options.customSystemPrompt?.trim() ?? '';
+  const mode: SystemPromptMode = options.systemPromptMode ?? 'append';
+  const includeEditProtocol = options.includeEditProtocol ?? true;
+
+  const sections: string[] = [];
+
+  if (mode === 'replace' && custom.length > 0) {
+    sections.push(custom);
+  } else {
+    sections.push(DEFAULT_AUTHORING_PERSONA);
+    if (custom.length > 0) {
+      sections.push(`=== USER CUSTOM INSTRUCTIONS ===\n${custom}`);
+    }
+  }
+
+  if (includeEditProtocol) {
+    sections.push(TOME_EDIT_PROTOCOL_INSTRUCTIONS);
+  }
+
+  if (contextMarkdown.trim().length > 0) {
+    sections.push(`=== WORKSPACE CONTEXT ===\n${contextMarkdown}`);
+  }
+
+  return sections.join('\n\n');
 }
 
-export async function callAiProvider(
+function base64UrlEncode(input: string | Buffer): string {
+  const buf = typeof input === 'string' ? Buffer.from(input, 'utf8') : input;
+  return buf.toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+}
+
+/**
+ * Builds an RS256 OAuth2 JWT assertion for Google Cloud Service Account authentication.
+ * Uses Node.js built-in node:crypto (zero external SDK dependencies).
+ */
+export function buildVertexJwtAssertion(
+  sa: VertexServiceAccount,
+  nowSec = Math.floor(Date.now() / 1000),
+): string {
+  const tokenUri = sa.token_uri?.trim() || 'https://oauth2.googleapis.com/token';
+  const header = {
+    alg: 'RS256',
+    typ: 'JWT',
+    ...(sa.private_key_id ? { kid: sa.private_key_id } : {}),
+  };
+  const payload = {
+    iss: sa.client_email,
+    sub: sa.client_email,
+    scope: 'https://www.googleapis.com/auth/cloud-platform',
+    aud: tokenUri,
+    iat: nowSec,
+    exp: nowSec + 3600,
+  };
+
+  const signingInput = `${base64UrlEncode(JSON.stringify(header))}.${base64UrlEncode(JSON.stringify(payload))}`;
+  const signer = createSign('RSA-SHA256');
+  signer.update(signingInput);
+  signer.end();
+  const signature = signer.sign(sa.private_key);
+  return `${signingInput}.${base64UrlEncode(signature)}`;
+}
+
+const vertexTokenCache = new Map<string, { token: string; expiresAtMs: number }>();
+
+async function getVertexAccessToken(sa: VertexServiceAccount): Promise<string> {
+  const cacheKey = `${sa.client_email}:${sa.private_key_id ?? ''}`;
+  const cached = vertexTokenCache.get(cacheKey);
+  if (cached && cached.expiresAtMs - 60_000 > Date.now()) {
+    return cached.token;
+  }
+
+  const assertion = buildVertexJwtAssertion(sa);
+  const tokenUri = sa.token_uri?.trim() || 'https://oauth2.googleapis.com/token';
+  const body = new URLSearchParams({
+    grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
+    assertion,
+  });
+
+  const resp = await fetch(tokenUri, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: body.toString(),
+  });
+
+  if (!resp.ok) {
+    const errText = await resp.text().catch(() => '');
+    throw new Error(`Vertex AI OAuth2 token error (${resp.status}): ${errText.slice(0, 300)}`);
+  }
+
+  const data = (await resp.json()) as { access_token?: string; expires_in?: number };
+  if (!data.access_token) {
+    throw new Error('Vertex AI OAuth2 response did not contain access_token');
+  }
+
+  const ttlSec = typeof data.expires_in === 'number' && data.expires_in > 0 ? data.expires_in : 3600;
+  vertexTokenCache.set(cacheKey, {
+    token: data.access_token,
+    expiresAtMs: Date.now() + ttlSec * 1000,
+  });
+  return data.access_token;
+}
+
+export function resolveVertexEndpointUrl(cfg: AiStoredConfig): {
+  url: string;
+  style: 'gemini' | 'anthropic';
+} {
+  const projectId = (cfg.vertexProjectId || cfg.vertexServiceAccount?.project_id || '').trim();
+  const location = (cfg.vertexLocation || 'us-central1').trim();
+  const model = cfg.model.trim();
+  const isClaude = model.toLowerCase().startsWith('claude');
+  const publisher = isClaude ? 'anthropic' : 'google';
+  const action = isClaude ? 'rawPredict' : 'generateContent';
+  const style: 'gemini' | 'anthropic' = isClaude ? 'anthropic' : 'gemini';
+
+  const modelPath = encodeURIComponent(model).replace(/%40/g, '@');
+  const customBase = cfg.baseUrl.trim().replace(/\/+$/, '');
+  if (customBase) {
+    // Allow full endpoint URL override OR Vertex API host/v1 prefix override
+    if (customBase.includes(':generateContent') || customBase.includes(':rawPredict')) {
+      return { url: customBase, style };
+    }
+    if (!projectId) {
+      throw new Error('Vertex AI Project ID is required');
+    }
+    return {
+      url: `${customBase}/projects/${encodeURIComponent(projectId)}/locations/${encodeURIComponent(location)}/publishers/${publisher}/models/${modelPath}:${action}`,
+      style,
+    };
+  }
+
+  if (!projectId) {
+    throw new Error('Vertex AI Project ID is required (auto-filled when uploading Service Account JSON)');
+  }
+
+  const host =
+    location === 'global'
+      ? 'https://aiplatform.googleapis.com'
+      : `https://${location}-aiplatform.googleapis.com`;
+
+  return {
+    url: `${host}/v1/projects/${encodeURIComponent(projectId)}/locations/${encodeURIComponent(location)}/publishers/${publisher}/models/${modelPath}:${action}`,
+    style,
+  };
+}
+
+async function callOpenAiFormat(
+  endpointUrl: string,
+  headers: Record<string, string>,
   cfg: AiStoredConfig,
   systemPrompt: string,
   messages: AiChatMessage[],
+  label: string,
 ): Promise<AiChatCompletionResult> {
-  const baseUrl = cfg.baseUrl.replace(/\/+$/, '');
-
-  if (cfg.provider === 'openai-compatible') {
-    const headers: Record<string, string> = {
-      'Content-Type': 'application/json',
-    };
-    if (cfg.apiKey.trim()) {
-      headers.Authorization = `Bearer ${cfg.apiKey.trim()}`;
-    }
-
-    const resp = await fetch(`${baseUrl}/chat/completions`, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({
-        model: cfg.model,
-        temperature: cfg.temperature,
-        messages: [
-          { role: 'system', content: systemPrompt },
-          ...messages.map((m) => ({ role: m.role, content: m.content })),
-        ],
-      }),
-    });
-
-    if (!resp.ok) {
-      const errText = await resp.text().catch(() => '');
-      throw new Error(`OpenAI-compatible API error (${resp.status}): ${errText.slice(0, 300)}`);
-    }
-
-    const data = (await resp.json()) as {
-      model?: string;
-      choices?: Array<{ message?: { content?: string } }>;
-    };
-    const replyText = data.choices?.[0]?.message?.content ?? '';
-    return {
-      replyText,
-      proposedEdits: parseProposedEdits(replyText),
-      model: data.model ?? cfg.model,
-    };
-  }
-
-  if (cfg.provider === 'anthropic') {
-    if (!cfg.apiKey.trim()) {
-      throw new Error('Anthropic API key is required');
-    }
-    const resp = await fetch(`${baseUrl}/messages`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-api-key': cfg.apiKey.trim(),
-        'anthropic-version': '2023-06-01',
-      },
-      body: JSON.stringify({
-        model: cfg.model,
-        max_tokens: 4096,
-        temperature: cfg.temperature,
-        system: systemPrompt,
-        messages: messages.map((m) => ({ role: m.role, content: m.content })),
-      }),
-    });
-
-    if (!resp.ok) {
-      const errText = await resp.text().catch(() => '');
-      throw new Error(`Anthropic API error (${resp.status}): ${errText.slice(0, 300)}`);
-    }
-
-    const data = (await resp.json()) as {
-      model?: string;
-      content?: Array<{ type?: string; text?: string }>;
-    };
-    const replyText = (data.content ?? [])
-      .filter((c) => c.type === 'text' && typeof c.text === 'string')
-      .map((c) => c.text!)
-      .join('\n');
-
-    return {
-      replyText,
-      proposedEdits: parseProposedEdits(replyText),
-      model: data.model ?? cfg.model,
-    };
-  }
-
-  // Google Gemini REST API
-  if (!cfg.apiKey.trim()) {
-    throw new Error('Gemini API key is required');
-  }
-  const url = `${baseUrl}/models/${encodeURIComponent(cfg.model)}:generateContent?key=${encodeURIComponent(cfg.apiKey.trim())}`;
-  const resp = await fetch(url, {
+  const resp = await fetch(endpointUrl, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers,
+    body: JSON.stringify({
+      model: cfg.model,
+      temperature: cfg.temperature,
+      messages: [
+        { role: 'system', content: systemPrompt },
+        ...messages.map((m) => ({ role: m.role, content: m.content })),
+      ],
+    }),
+  });
+
+  if (!resp.ok) {
+    const errText = await resp.text().catch(() => '');
+    throw new Error(`${label} error (${resp.status}): ${errText.slice(0, 300)}`);
+  }
+
+  const data = (await resp.json()) as {
+    model?: string;
+    choices?: Array<{ message?: { content?: string } }>;
+  };
+  const replyText = data.choices?.[0]?.message?.content ?? '';
+  return {
+    replyText,
+    proposedEdits: parseProposedEdits(replyText),
+    model: data.model ?? cfg.model,
+  };
+}
+
+async function callAnthropicFormat(
+  endpointUrl: string,
+  headers: Record<string, string>,
+  cfg: AiStoredConfig,
+  systemPrompt: string,
+  messages: AiChatMessage[],
+  label: string,
+  extraBody: Record<string, unknown> = {},
+): Promise<AiChatCompletionResult> {
+  const payload: Record<string, unknown> = {
+    max_tokens: 4096,
+    temperature: cfg.temperature,
+    system: systemPrompt,
+    messages: messages.map((m) => ({ role: m.role, content: m.content })),
+    ...extraBody,
+  };
+  if (!('anthropic_version' in extraBody)) {
+    payload.model = cfg.model;
+  }
+
+  const resp = await fetch(endpointUrl, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(payload),
+  });
+
+  if (!resp.ok) {
+    const errText = await resp.text().catch(() => '');
+    throw new Error(`${label} error (${resp.status}): ${errText.slice(0, 300)}`);
+  }
+
+  const data = (await resp.json()) as {
+    model?: string;
+    content?: Array<{ type?: string; text?: string }>;
+  };
+  const replyText = (data.content ?? [])
+    .filter((c) => c.type === 'text' && typeof c.text === 'string')
+    .map((c) => c.text!)
+    .join('\n');
+
+  return {
+    replyText,
+    proposedEdits: parseProposedEdits(replyText),
+    model: data.model ?? cfg.model,
+  };
+}
+
+async function callGeminiFormat(
+  endpointUrl: string,
+  headers: Record<string, string>,
+  cfg: AiStoredConfig,
+  systemPrompt: string,
+  messages: AiChatMessage[],
+  label: string,
+): Promise<AiChatCompletionResult> {
+  const resp = await fetch(endpointUrl, {
+    method: 'POST',
+    headers,
     body: JSON.stringify({
       systemInstruction: {
         parts: [{ text: systemPrompt }],
@@ -169,7 +329,7 @@ export async function callAiProvider(
 
   if (!resp.ok) {
     const errText = await resp.text().catch(() => '');
-    throw new Error(`Gemini API error (${resp.status}): ${errText.slice(0, 300)}`);
+    throw new Error(`${label} error (${resp.status}): ${errText.slice(0, 300)}`);
   }
 
   const data = (await resp.json()) as {
@@ -184,6 +344,170 @@ export async function callAiProvider(
     proposedEdits: parseProposedEdits(replyText),
     model: cfg.model,
   };
+}
+
+export async function callAiProvider(
+  cfg: AiStoredConfig,
+  systemPrompt: string,
+  messages: AiChatMessage[],
+): Promise<AiChatCompletionResult> {
+  const baseUrl = cfg.baseUrl.replace(/\/+$/, '');
+
+  if (cfg.provider === 'openai-compatible') {
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+    };
+    if (cfg.apiKey.trim()) {
+      headers.Authorization = `Bearer ${cfg.apiKey.trim()}`;
+    }
+    return callOpenAiFormat(
+      `${baseUrl}/chat/completions`,
+      headers,
+      cfg,
+      systemPrompt,
+      messages,
+      'OpenAI-compatible API',
+    );
+  }
+
+  if (cfg.provider === 'anthropic') {
+    if (!cfg.apiKey.trim()) {
+      throw new Error('Anthropic API key is required');
+    }
+    return callAnthropicFormat(
+      `${baseUrl}/messages`,
+      {
+        'Content-Type': 'application/json',
+        'x-api-key': cfg.apiKey.trim(),
+        'anthropic-version': '2023-06-01',
+      },
+      cfg,
+      systemPrompt,
+      messages,
+      'Anthropic API',
+    );
+  }
+
+  if (cfg.provider === 'gemini') {
+    if (!cfg.apiKey.trim()) {
+      throw new Error('Gemini API key is required');
+    }
+    const url = `${baseUrl}/models/${encodeURIComponent(cfg.model)}:generateContent?key=${encodeURIComponent(cfg.apiKey.trim())}`;
+    return callGeminiFormat(
+      url,
+      { 'Content-Type': 'application/json' },
+      cfg,
+      systemPrompt,
+      messages,
+      'Gemini API',
+    );
+  }
+
+  if (cfg.provider === 'custom-endpoint') {
+    const endpointUrl = cfg.baseUrl.trim();
+    if (!endpointUrl) {
+      throw new Error('Custom Endpoint URL is required');
+    }
+    const fmt: CustomEndpointFormat = cfg.customEndpointFormat ?? 'openai';
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      ...cfg.customHeaders,
+    };
+    const key = cfg.apiKey.trim();
+    if (fmt === 'anthropic') {
+      if (key && !headers['x-api-key'] && !headers.Authorization) {
+        headers['x-api-key'] = key;
+      }
+      if (!headers['anthropic-version']) {
+        headers['anthropic-version'] = '2023-06-01';
+      }
+      return callAnthropicFormat(
+        endpointUrl,
+        headers,
+        cfg,
+        systemPrompt,
+        messages,
+        'Custom Endpoint (Anthropic)',
+      );
+    }
+    if (fmt === 'gemini') {
+      let targetUrl = endpointUrl;
+      if (key && !headers['x-goog-api-key'] && !headers.Authorization && !targetUrl.includes('key=')) {
+        const sep = targetUrl.includes('?') ? '&' : '?';
+        targetUrl = `${targetUrl}${sep}key=${encodeURIComponent(key)}`;
+      }
+      return callGeminiFormat(
+        targetUrl,
+        headers,
+        cfg,
+        systemPrompt,
+        messages,
+        'Custom Endpoint (Gemini)',
+      );
+    }
+    if (key && !headers.Authorization) {
+      headers.Authorization = `Bearer ${key}`;
+    }
+    return callOpenAiFormat(
+      endpointUrl,
+      headers,
+      cfg,
+      systemPrompt,
+      messages,
+      'Custom Endpoint (OpenAI)',
+    );
+  }
+
+  // Google Cloud Vertex AI
+  const { url: resolvedUrl, style } = resolveVertexEndpointUrl(cfg);
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    ...cfg.customHeaders,
+  };
+  let targetUrl = resolvedUrl;
+
+  if (cfg.vertexAuthMode === 'service-account') {
+    if (!cfg.vertexServiceAccount) {
+      throw new Error('Vertex AI Service Account JSON is required');
+    }
+    const accessToken = await getVertexAccessToken(cfg.vertexServiceAccount);
+    headers.Authorization = `Bearer ${accessToken}`;
+  } else {
+    const key = cfg.apiKey.trim();
+    if (!key) {
+      throw new Error('Vertex AI API key or OAuth access token is required');
+    }
+    // Google OAuth2 bearer tokens start with "ya29." (or user explicitly prefixed "Bearer ")
+    if (key.startsWith('Bearer ')) {
+      headers.Authorization = key;
+    } else if (key.startsWith('ya29.')) {
+      headers.Authorization = `Bearer ${key}`;
+    } else {
+      const sep = targetUrl.includes('?') ? '&' : '?';
+      targetUrl = `${targetUrl}${sep}key=${encodeURIComponent(key)}`;
+    }
+  }
+
+  if (style === 'anthropic') {
+    return callAnthropicFormat(
+      targetUrl,
+      headers,
+      cfg,
+      systemPrompt,
+      messages,
+      'Vertex AI (Claude)',
+      { anthropic_version: 'vertex-2023-10-16' },
+    );
+  }
+
+  return callGeminiFormat(
+    targetUrl,
+    headers,
+    cfg,
+    systemPrompt,
+    messages,
+    'Vertex AI (Gemini)',
+  );
 }
 
 export async function testAiConnection(

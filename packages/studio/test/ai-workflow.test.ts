@@ -1,11 +1,19 @@
+import { generateKeyPairSync, createVerify } from 'node:crypto';
+import { createServer as createHttpServer } from 'node:http';
 import { existsSync } from 'node:fs';
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
+  buildAuthoringSystemPrompt,
+  buildVertexJwtAssertion,
+  callAiProvider,
   computeLineDiff,
+  loadAiStoredConfig,
   parseProposedEdits,
+  resolveVertexEndpointUrl,
+  saveAiConfig,
   startStudioServer,
   type RunningStudioServer,
 } from '../src/server/index.js';
@@ -183,5 +191,133 @@ build: { timestamp: fixed:0 }
     expect(changesJson.changes[0]!.source).toBe('ai');
     expect(changesJson.changes[0]!.summary).toBe('AI 등대 설명 보강');
     expect(changesJson.changes[0]!.files[0]!.addedCount).toBeGreaterThan(0);
+  });
+
+  it('supports custom system prompts (append/replace/edit-protocol toggle), custom-endpoint, and Vertex AI Service Account JSON', async () => {
+    // 1. Custom system prompt modes
+    const appended = buildAuthoringSystemPrompt('CTX', {
+      customSystemPrompt: '느와르 문체로만 답해.',
+      systemPromptMode: 'append',
+      includeEditProtocol: true,
+    });
+    expect(appended).toContain('TOME AI Authoring Assistant');
+    expect(appended).toContain('느와르 문체로만 답해.');
+    expect(appended).toContain('<<<TOME_EDIT');
+
+    const replaced = buildAuthoringSystemPrompt('CTX', {
+      customSystemPrompt: 'You are a terse lore editor.',
+      systemPromptMode: 'replace',
+      includeEditProtocol: false,
+    });
+    expect(replaced).not.toContain('TOME AI Authoring Assistant');
+    expect(replaced).toContain('You are a terse lore editor.');
+    expect(replaced).not.toContain('<<<TOME_EDIT');
+
+    // 2. Vertex AI Service Account JSON parsing, masking, RS256 JWT signing & endpoint resolution
+    const { publicKey, privateKey } = generateKeyPairSync('rsa', {
+      modulusLength: 2048,
+      publicKeyEncoding: { type: 'spki', format: 'pem' },
+      privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
+    });
+
+    const saJson = JSON.stringify({
+      type: 'service_account',
+      project_id: 'tome-test-proj',
+      private_key_id: 'kid-123',
+      private_key: privateKey,
+      client_email: 'tome-bot@tome-test-proj.iam.gserviceaccount.com',
+      token_uri: 'https://oauth2.googleapis.com/token',
+    });
+
+    const pubVertex = await saveAiConfig({
+      provider: 'vertex-ai',
+      model: 'gemini-2.5-pro',
+      vertexLocation: 'global',
+      vertexAuthMode: 'service-account',
+      vertexServiceAccountJson: saJson,
+      customSystemPrompt: '세계관 일관성을 최우선으로 유지하라.',
+    });
+
+    // Secret isolation: private_key MUST NOT leak in public config
+    expect(pubVertex.hasVertexServiceAccount).toBe(true);
+    expect(pubVertex.hasCredentials).toBe(true);
+    expect(pubVertex.vertexProjectId).toBe('tome-test-proj');
+    expect(pubVertex.vertexClientEmail).toBe('tome-bot@tome-test-proj.iam.gserviceaccount.com');
+    expect(JSON.stringify(pubVertex)).not.toContain('PRIVATE KEY');
+
+    const stored = await loadAiStoredConfig();
+    const jwt = buildVertexJwtAssertion(stored.vertexServiceAccount!, 1700000000);
+    const [hdr, pay, sig] = jwt.split('.');
+    expect(hdr && pay && sig).toBeTruthy();
+    const verifier = createVerify('RSA-SHA256');
+    verifier.update(`${hdr}.${pay}`);
+    verifier.end();
+    expect(verifier.verify(publicKey, Buffer.from(sig!, 'base64url'))).toBe(true);
+
+    expect(resolveVertexEndpointUrl(stored)).toEqual({
+      url: 'https://aiplatform.googleapis.com/v1/projects/tome-test-proj/locations/global/publishers/google/models/gemini-2.5-pro:generateContent',
+      style: 'gemini',
+    });
+    expect(
+      resolveVertexEndpointUrl({
+        ...stored,
+        vertexLocation: 'us-east5',
+        model: 'claude-sonnet-4@20250514',
+      }),
+    ).toEqual({
+      url: 'https://us-east5-aiplatform.googleapis.com/v1/projects/tome-test-proj/locations/us-east5/publishers/anthropic/models/claude-sonnet-4@20250514:rawPredict',
+      style: 'anthropic',
+    });
+
+    // 3. Custom Endpoint verbatim URL + custom headers secret isolation + live call
+    let receivedAuth = '';
+    let receivedCustom = '';
+    let receivedSystem = '';
+    const mockSrv = createHttpServer((req, res) => {
+      receivedAuth = String(req.headers.authorization ?? '');
+      receivedCustom = String(req.headers['x-gateway-token'] ?? '');
+      const chunks: Buffer[] = [];
+      req.on('data', (c) => chunks.push(Buffer.from(c)));
+      req.on('end', () => {
+        const body = JSON.parse(Buffer.concat(chunks).toString('utf8')) as {
+          messages?: Array<{ role: string; content: string }>;
+        };
+        receivedSystem = body.messages?.[0]?.content ?? '';
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(
+          JSON.stringify({
+            model: 'custom-model-1',
+            choices: [{ message: { content: 'Custom OK' } }],
+          }),
+        );
+      });
+    });
+
+    await new Promise<void>((r) => mockSrv.listen(0, '127.0.0.1', r));
+    try {
+      const addr = mockSrv.address();
+      const port = typeof addr === 'object' && addr ? addr.port : 0;
+      const pubCustom = await saveAiConfig({
+        provider: 'custom-endpoint',
+        baseUrl: `http://127.0.0.1:${port}/proxy/my-chat`,
+        model: 'custom-model-1',
+        apiKey: 'secret-bearer-token',
+        customEndpointFormat: 'openai',
+        customHeaders: { 'X-Gateway-Token': 'gw-super-secret' },
+      });
+      expect(pubCustom.customHeaderKeys).toEqual(['X-Gateway-Token']);
+      expect(JSON.stringify(pubCustom)).not.toContain('gw-super-secret');
+
+      const storedCustom = await loadAiStoredConfig();
+      const res = await callAiProvider(storedCustom, 'MY_CUSTOM_SYS', [
+        { role: 'user', content: 'hi' },
+      ]);
+      expect(res.replyText).toBe('Custom OK');
+      expect(receivedAuth).toBe('Bearer secret-bearer-token');
+      expect(receivedCustom).toBe('gw-super-secret');
+      expect(receivedSystem).toBe('MY_CUSTOM_SYS');
+    } finally {
+      await new Promise<void>((r) => mockSrv.close(() => r()));
+    }
   });
 });

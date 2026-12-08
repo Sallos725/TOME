@@ -2,7 +2,25 @@ import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
-export type AiProviderKind = 'openai-compatible' | 'anthropic' | 'gemini';
+export type AiProviderKind =
+  | 'openai-compatible'
+  | 'anthropic'
+  | 'gemini'
+  | 'custom-endpoint'
+  | 'vertex-ai';
+
+export type CustomEndpointFormat = 'openai' | 'anthropic' | 'gemini';
+export type SystemPromptMode = 'append' | 'replace';
+export type VertexAuthMode = 'service-account' | 'api-key';
+
+export interface VertexServiceAccount {
+  type?: string;
+  project_id: string;
+  private_key_id?: string;
+  private_key: string;
+  client_email: string;
+  token_uri?: string;
+}
 
 export interface AiStoredConfig {
   provider: AiProviderKind;
@@ -10,6 +28,15 @@ export interface AiStoredConfig {
   model: string;
   apiKey: string;
   temperature: number;
+  customSystemPrompt: string;
+  systemPromptMode: SystemPromptMode;
+  includeEditProtocol: boolean;
+  customEndpointFormat: CustomEndpointFormat;
+  customHeaders: Record<string, string>;
+  vertexProjectId: string;
+  vertexLocation: string;
+  vertexAuthMode: VertexAuthMode;
+  vertexServiceAccount: VertexServiceAccount | null;
 }
 
 export interface AiPublicConfig {
@@ -18,31 +45,145 @@ export interface AiPublicConfig {
   model: string;
   hasApiKey: boolean;
   apiKeyHint: string;
+  hasCredentials: boolean;
   temperature: number;
+  customSystemPrompt: string;
+  systemPromptMode: SystemPromptMode;
+  includeEditProtocol: boolean;
+  customEndpointFormat: CustomEndpointFormat;
+  customHeaderKeys: string[];
+  vertexProjectId: string;
+  vertexLocation: string;
+  vertexAuthMode: VertexAuthMode;
+  hasVertexServiceAccount: boolean;
+  vertexClientEmail: string;
   configPath: string;
 }
 
 export interface AiConfigUpdateInput {
-  provider: AiProviderKind;
-  baseUrl: string;
-  model: string;
+  provider?: AiProviderKind;
+  baseUrl?: string;
+  model?: string;
   /** Omit or pass empty string to keep existing stored key unless clearApiKey is true */
   apiKey?: string;
   clearApiKey?: boolean;
   temperature?: number;
+  customSystemPrompt?: string;
+  systemPromptMode?: SystemPromptMode;
+  includeEditProtocol?: boolean;
+  customEndpointFormat?: CustomEndpointFormat;
+  /** Pass headers map to replace stored custom headers, or clearCustomHeaders: true */
+  customHeaders?: Record<string, string>;
+  clearCustomHeaders?: boolean;
+  vertexProjectId?: string;
+  vertexLocation?: string;
+  vertexAuthMode?: VertexAuthMode;
+  /** Raw JSON string of Google Cloud Service Account key file */
+  vertexServiceAccountJson?: string;
+  clearVertexServiceAccount?: boolean;
 }
 
 export const DEFAULT_BASE_URLS: Record<AiProviderKind, string> = {
   'openai-compatible': 'https://api.openai.com/v1',
   anthropic: 'https://api.anthropic.com/v1',
   gemini: 'https://generativelanguage.googleapis.com/v1beta',
+  'custom-endpoint': 'https://your-endpoint.example.com/v1/chat/completions',
+  'vertex-ai': '',
 };
 
 export const DEFAULT_MODELS: Record<AiProviderKind, string> = {
   'openai-compatible': 'gpt-4o',
   anthropic: 'claude-3-7-sonnet-latest',
   gemini: 'gemini-2.5-pro',
+  'custom-endpoint': 'gpt-4o',
+  'vertex-ai': 'gemini-2.5-pro',
 };
+
+const VALID_PROVIDERS = new Set<AiProviderKind>([
+  'openai-compatible',
+  'anthropic',
+  'gemini',
+  'custom-endpoint',
+  'vertex-ai',
+]);
+
+function normalizeProvider(v: unknown, fallback: AiProviderKind = 'openai-compatible'): AiProviderKind {
+  return typeof v === 'string' && VALID_PROVIDERS.has(v as AiProviderKind)
+    ? (v as AiProviderKind)
+    : fallback;
+}
+
+function normalizeEndpointFormat(
+  v: unknown,
+  fallback: CustomEndpointFormat = 'openai',
+): CustomEndpointFormat {
+  return v === 'openai' || v === 'anthropic' || v === 'gemini' ? v : fallback;
+}
+
+function normalizePromptMode(v: unknown, fallback: SystemPromptMode = 'append'): SystemPromptMode {
+  return v === 'append' || v === 'replace' ? v : fallback;
+}
+
+function normalizeVertexAuthMode(
+  v: unknown,
+  fallback: VertexAuthMode = 'service-account',
+): VertexAuthMode {
+  return v === 'service-account' || v === 'api-key' ? v : fallback;
+}
+
+export function parseVertexServiceAccountJson(raw: string): VertexServiceAccount {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch (err) {
+    throw new Error(
+      `Invalid Service Account JSON: ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error('Service Account JSON must be a JSON object');
+  }
+  const obj = parsed as Record<string, unknown>;
+  const projectId = typeof obj.project_id === 'string' ? obj.project_id.trim() : '';
+  const clientEmail = typeof obj.client_email === 'string' ? obj.client_email.trim() : '';
+  const privateKey = typeof obj.private_key === 'string' ? obj.private_key.trim() : '';
+  const tokenUri = typeof obj.token_uri === 'string' && obj.token_uri.trim()
+    ? obj.token_uri.trim()
+    : 'https://oauth2.googleapis.com/token';
+
+  if (!projectId) {
+    throw new Error('Service Account JSON is missing required field "project_id"');
+  }
+  if (!clientEmail) {
+    throw new Error('Service Account JSON is missing required field "client_email"');
+  }
+  if (!privateKey || !privateKey.includes('PRIVATE KEY')) {
+    throw new Error('Service Account JSON is missing a valid PEM "private_key"');
+  }
+
+  return {
+    type: typeof obj.type === 'string' ? obj.type : 'service_account',
+    project_id: projectId,
+    ...(typeof obj.private_key_id === 'string' ? { private_key_id: obj.private_key_id } : {}),
+    private_key: privateKey,
+    client_email: clientEmail,
+    token_uri: tokenUri,
+  };
+}
+
+function sanitizeHeaders(raw: unknown): Record<string, string> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    const key = k.trim();
+    if (!key || /[\r\n:]/.test(key)) continue;
+    if (typeof v === 'string') {
+      const val = v.replace(/[\r\n]/g, '').trim();
+      if (val) out[key] = val;
+    }
+  }
+  return out;
+}
 
 export function getLocalTomeConfigDir(): string {
   const override = process.env.TOME_CONFIG_DIR?.trim();
@@ -66,20 +207,26 @@ export async function loadAiStoredConfig(): Promise<AiStoredConfig> {
   try {
     const raw = await readFile(filePath, 'utf8');
     const parsed = JSON.parse(raw) as Partial<AiStoredConfig>;
-    const provider: AiProviderKind =
-      parsed.provider === 'anthropic' ||
-      parsed.provider === 'gemini' ||
-      parsed.provider === 'openai-compatible'
-        ? parsed.provider
-        : 'openai-compatible';
+    const provider = normalizeProvider(parsed.provider, 'openai-compatible');
+    const sa =
+      parsed.vertexServiceAccount &&
+      typeof parsed.vertexServiceAccount === 'object' &&
+      typeof parsed.vertexServiceAccount.client_email === 'string' &&
+      typeof parsed.vertexServiceAccount.private_key === 'string' &&
+      typeof parsed.vertexServiceAccount.project_id === 'string'
+        ? parsed.vertexServiceAccount
+        : null;
+
     return {
       provider,
-      baseUrl: typeof parsed.baseUrl === 'string' && parsed.baseUrl.trim()
-        ? parsed.baseUrl.trim()
-        : DEFAULT_BASE_URLS[provider],
-      model: typeof parsed.model === 'string' && parsed.model.trim()
-        ? parsed.model.trim()
-        : DEFAULT_MODELS[provider],
+      baseUrl:
+        typeof parsed.baseUrl === 'string'
+          ? parsed.baseUrl.trim() || DEFAULT_BASE_URLS[provider]
+          : DEFAULT_BASE_URLS[provider],
+      model:
+        typeof parsed.model === 'string' && parsed.model.trim()
+          ? parsed.model.trim()
+          : DEFAULT_MODELS[provider],
       apiKey: typeof parsed.apiKey === 'string' ? parsed.apiKey : '',
       temperature:
         typeof parsed.temperature === 'number' &&
@@ -88,6 +235,23 @@ export async function loadAiStoredConfig(): Promise<AiStoredConfig> {
         parsed.temperature <= 2
           ? parsed.temperature
           : 0.4,
+      customSystemPrompt:
+        typeof parsed.customSystemPrompt === 'string' ? parsed.customSystemPrompt : '',
+      systemPromptMode: normalizePromptMode(parsed.systemPromptMode, 'append'),
+      includeEditProtocol:
+        typeof parsed.includeEditProtocol === 'boolean' ? parsed.includeEditProtocol : true,
+      customEndpointFormat: normalizeEndpointFormat(parsed.customEndpointFormat, 'openai'),
+      customHeaders: sanitizeHeaders(parsed.customHeaders),
+      vertexProjectId:
+        typeof parsed.vertexProjectId === 'string' && parsed.vertexProjectId.trim()
+          ? parsed.vertexProjectId.trim()
+          : sa?.project_id ?? '',
+      vertexLocation:
+        typeof parsed.vertexLocation === 'string' && parsed.vertexLocation.trim()
+          ? parsed.vertexLocation.trim()
+          : 'us-central1',
+      vertexAuthMode: normalizeVertexAuthMode(parsed.vertexAuthMode, 'service-account'),
+      vertexServiceAccount: sa,
     };
   } catch {
     return {
@@ -96,32 +260,56 @@ export async function loadAiStoredConfig(): Promise<AiStoredConfig> {
       model: DEFAULT_MODELS['openai-compatible'],
       apiKey: process.env.OPENAI_API_KEY ?? '',
       temperature: 0.4,
+      customSystemPrompt: '',
+      systemPromptMode: 'append',
+      includeEditProtocol: true,
+      customEndpointFormat: 'openai',
+      customHeaders: {},
+      vertexProjectId: '',
+      vertexLocation: 'us-central1',
+      vertexAuthMode: 'service-account',
+      vertexServiceAccount: null,
     };
   }
 }
 
 export function toPublicAiConfig(cfg: AiStoredConfig): AiPublicConfig {
+  const hasApiKey = cfg.apiKey.trim().length > 0;
+  const hasVertexServiceAccount = Boolean(cfg.vertexServiceAccount?.private_key);
+  const hasCredentials =
+    cfg.provider === 'vertex-ai'
+      ? cfg.vertexAuthMode === 'service-account'
+        ? hasVertexServiceAccount
+        : hasApiKey
+      : cfg.provider === 'custom-endpoint'
+        ? cfg.baseUrl.trim().length > 0
+        : hasApiKey;
+
   return {
     provider: cfg.provider,
     baseUrl: cfg.baseUrl,
     model: cfg.model,
-    hasApiKey: cfg.apiKey.trim().length > 0,
+    hasApiKey,
     apiKeyHint: maskKey(cfg.apiKey),
+    hasCredentials,
     temperature: cfg.temperature,
+    customSystemPrompt: cfg.customSystemPrompt,
+    systemPromptMode: cfg.systemPromptMode,
+    includeEditProtocol: cfg.includeEditProtocol,
+    customEndpointFormat: cfg.customEndpointFormat,
+    customHeaderKeys: Object.keys(cfg.customHeaders),
+    vertexProjectId: cfg.vertexProjectId || cfg.vertexServiceAccount?.project_id || '',
+    vertexLocation: cfg.vertexLocation || 'us-central1',
+    vertexAuthMode: cfg.vertexAuthMode,
+    hasVertexServiceAccount,
+    vertexClientEmail: cfg.vertexServiceAccount?.client_email ?? '',
     configPath: getAiConfigFilePath(),
   };
 }
 
-export async function saveAiConfig(
-  input: AiConfigUpdateInput,
-): Promise<AiPublicConfig> {
+export async function saveAiConfig(input: AiConfigUpdateInput): Promise<AiPublicConfig> {
   const existing = await loadAiStoredConfig();
-  const provider: AiProviderKind =
-    input.provider === 'anthropic' ||
-    input.provider === 'gemini' ||
-    input.provider === 'openai-compatible'
-      ? input.provider
-      : existing.provider;
+  const provider = normalizeProvider(input.provider, existing.provider);
 
   const nextKey = input.clearApiKey
     ? ''
@@ -129,10 +317,38 @@ export async function saveAiConfig(
       ? input.apiKey.trim()
       : existing.apiKey;
 
+  let nextSa = existing.vertexServiceAccount;
+  if (input.clearVertexServiceAccount) {
+    nextSa = null;
+  } else if (
+    input.vertexServiceAccountJson !== undefined &&
+    input.vertexServiceAccountJson.trim().length > 0
+  ) {
+    nextSa = parseVertexServiceAccountJson(input.vertexServiceAccountJson);
+  }
+
+  const nextHeaders = input.clearCustomHeaders
+    ? {}
+    : input.customHeaders !== undefined
+      ? sanitizeHeaders(input.customHeaders)
+      : existing.customHeaders;
+
+  const nextBaseUrl =
+    input.baseUrl !== undefined
+      ? input.baseUrl.trim() || (provider === 'vertex-ai' ? '' : DEFAULT_BASE_URLS[provider])
+      : provider !== existing.provider
+        ? DEFAULT_BASE_URLS[provider]
+        : existing.baseUrl;
+
+  const nextVertexProjectId =
+    input.vertexProjectId !== undefined && input.vertexProjectId.trim()
+      ? input.vertexProjectId.trim()
+      : nextSa?.project_id || existing.vertexProjectId;
+
   const next: AiStoredConfig = {
     provider,
-    baseUrl: input.baseUrl?.trim() || DEFAULT_BASE_URLS[provider],
-    model: input.model?.trim() || DEFAULT_MODELS[provider],
+    baseUrl: nextBaseUrl,
+    model: input.model?.trim() || existing.model || DEFAULT_MODELS[provider],
     apiKey: nextKey,
     temperature:
       typeof input.temperature === 'number' &&
@@ -141,6 +357,25 @@ export async function saveAiConfig(
       input.temperature <= 2
         ? input.temperature
         : existing.temperature,
+    customSystemPrompt:
+      input.customSystemPrompt !== undefined
+        ? input.customSystemPrompt
+        : existing.customSystemPrompt,
+    systemPromptMode: normalizePromptMode(input.systemPromptMode, existing.systemPromptMode),
+    includeEditProtocol:
+      typeof input.includeEditProtocol === 'boolean'
+        ? input.includeEditProtocol
+        : existing.includeEditProtocol,
+    customEndpointFormat: normalizeEndpointFormat(
+      input.customEndpointFormat,
+      existing.customEndpointFormat,
+    ),
+    customHeaders: nextHeaders,
+    vertexProjectId: nextVertexProjectId,
+    vertexLocation:
+      input.vertexLocation?.trim() || existing.vertexLocation || 'us-central1',
+    vertexAuthMode: normalizeVertexAuthMode(input.vertexAuthMode, existing.vertexAuthMode),
+    vertexServiceAccount: nextSa,
   };
 
   const dir = getLocalTomeConfigDir();

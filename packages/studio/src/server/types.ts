@@ -7,7 +7,7 @@ import type {
   RegexSimResult,
   RisuHtmlPreviewResult,
 } from '@tome/core';
-import type { AiPublicConfig } from './ai-config.js';
+import type { AiPublicConfig, SystemPromptMode } from './ai-config.js';
 import type { DryRunValidationResult, FileDiffSummary } from './diff.js';
 import type { AiChatMessage, ProposedFileEdit } from './ai-provider.js';
 import type {
@@ -180,6 +180,9 @@ export interface AiChatRequest {
   includeAdrs?: boolean;
   includeWorld?: boolean;
   activeFilePath?: string;
+  customSystemPrompt?: string;
+  systemPromptMode?: SystemPromptMode;
+  includeEditProtocol?: boolean;
 }
 
 export interface AiChatResponse {
