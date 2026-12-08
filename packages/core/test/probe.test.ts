@@ -3,6 +3,7 @@ import { createSeededRng, evaluateCbsSubset } from '../src/cbs.js';
 import { parseManifest } from '../src/manifest.js';
 import { probeBotIR } from '../src/probe.js';
 import { buildBotIR } from '../src/resolver.js';
+import { getTokenizer } from '../src/tokenizer.js';
 
 describe('CBS partial evaluator', () => {
   it('evaluates #when operators right-to-left matching RisuAI semantics', () => {
@@ -165,5 +166,22 @@ Mid B
       messages: [{ role: 'user', content: 'go' }],
     });
     expect(res.matched.map((m) => m.id)).toEqual(['mid-a', 'mid-b', 'high']);
+  });
+
+  it('supports exact BPE tokenizers (o200k_base and cl100k_base) alongside approx', () => {
+    const sample = '잔향도시: 오버랩 — Hello, world! <|endoftext|>';
+    const approx = getTokenizer('approx');
+    const o200k = getTokenizer('o200k');
+    const cl100k = getTokenizer('cl100k');
+
+    expect(approx.approximate).toBe(true);
+    expect(o200k.name).toBe('o200k_base');
+    expect(o200k.approximate).toBe(false);
+    expect(cl100k.name).toBe('cl100k_base');
+    expect(cl100k.approximate).toBe(false);
+
+    expect(o200k.countTokens(sample)).toBeGreaterThan(5);
+    expect(cl100k.countTokens(sample)).toBeGreaterThan(5);
+    expect(o200k.countTokens('')).toBe(0);
   });
 });

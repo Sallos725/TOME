@@ -4,6 +4,7 @@ import path from 'node:path';
 import {
   compileProject,
   explainEntry,
+  getTokenizer,
   parseManifest,
   probeBotIR,
   type Diagnostic,
@@ -57,7 +58,15 @@ interface ParsedArgs {
   flags: Record<string, string | boolean>;
 }
 
-const VALUE_FLAGS = new Set(['--target', '--out', '--input', '--seed', '--port', '--host']);
+const VALUE_FLAGS = new Set([
+  '--target',
+  '--out',
+  '--input',
+  '--seed',
+  '--port',
+  '--host',
+  '--tokenizer',
+]);
 const BOOLEAN_FLAGS = new Set([
   '--json',
   '--help',
@@ -112,9 +121,9 @@ function printUsage(stdout: (s: string) => void): void {
       `tome ${TOME_CLI_VERSION} — Typed Ontology & Markdown Engine`,
       '',
       'Commands:',
-      '  tome check [--json] [--target <dir>]',
+      '  tome check [--json] [--tokenizer approx|o200k|cl100k] [--target <dir>]',
       '  tome explain <id-or-title> [--target <dir>]',
-      '  tome probe (<message> | --input <file>) [--seed <int>] [--target <dir>]',
+      '  tome probe (<message> | --input <file>) [--seed <int>] [--tokenizer approx|o200k|cl100k] [--target <dir>]',
       '  tome build [--out <dir>] [--charx] [--module-charx] [--risum] [--target <dir>]',
       '  tome studio [--port <port>] [--host <host>] [--out <dir>] [--target <dir>]',
       '  tome mcp [--target <dir>]',
@@ -150,7 +159,11 @@ export async function runCli(argv: string[], io?: Partial<CliIo>): Promise<numbe
           throw new OperationalError(`Unexpected arguments for "check": ${parsed.positionals.join(' ')}`);
         }
         const loaded = await loadWorkspaceSnapshot(targetDir);
-        const result = compileProject(loaded.snapshot);
+        const tokenizer =
+          typeof parsed.flags['--tokenizer'] === 'string'
+            ? getTokenizer(parsed.flags['--tokenizer'])
+            : undefined;
+        const result = compileProject(loaded.snapshot, { tokenizer });
 
         if (parsed.flags['--json']) {
           stdout(
@@ -283,7 +296,11 @@ export async function runCli(argv: string[], io?: Partial<CliIo>): Promise<numbe
         }
 
         const loaded = await loadWorkspaceSnapshot(targetDir);
-        const result = compileProject(loaded.snapshot);
+        const tokenizer =
+          typeof parsed.flags['--tokenizer'] === 'string'
+            ? getTokenizer(parsed.flags['--tokenizer'])
+            : undefined;
+        const result = compileProject(loaded.snapshot, { tokenizer });
 
         if (result.hasErrors || !result.ir) {
           for (const d of result.diagnostics) {
@@ -292,7 +309,7 @@ export async function runCli(argv: string[], io?: Partial<CliIo>): Promise<numbe
           return 1;
         }
 
-        const probeRes = probeBotIR(result.ir, probeInput);
+        const probeRes = probeBotIR(result.ir, probeInput, tokenizer);
         if (parsed.flags['--json']) {
           stdout(`${JSON.stringify(probeRes)}\n`);
           return 0;
