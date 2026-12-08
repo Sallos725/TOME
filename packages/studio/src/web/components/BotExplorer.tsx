@@ -2,6 +2,30 @@ import { useMemo, useRef, useState } from 'react';
 import type { StudioWorkspaceState } from '../../server/types.js';
 import { useScrollPreservation } from '../hooks/useScrollPreservation.js';
 import { useI18n } from '../i18n.js';
+import {
+  IconBot,
+  IconChevronDown,
+  IconChevronRight,
+  IconCompass,
+  IconFileText,
+  IconFolder,
+  IconFolderOpen,
+  IconGitBranch,
+  IconGlobe,
+  IconMail,
+  IconMessage,
+  IconNetwork,
+  IconOverview,
+  IconPalette,
+  IconPlus,
+  IconPuzzle,
+  IconScale,
+  IconSearch,
+  IconSettings,
+  IconSliders,
+  IconTable,
+  IconZap,
+} from './Icons.js';
 
 export type ActiveSelection =
   | { kind: 'overview' }
@@ -44,7 +68,7 @@ export function BotExplorer({
   onOpenNewEntry,
   onCreateGreeting,
 }: BotExplorerProps) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const [search, setSearch] = useState('');
   const [collapsedFolders, setCollapsedFolders] = useState<Set<string>>(() => new Set());
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -98,23 +122,27 @@ export function BotExplorer({
   return (
     <aside className="explorer-pane" aria-label="Bot Explorer">
       <div className="explorer-top">
+        <div className="explorer-search-wrap">
+          <IconSearch size={13} className="explorer-search-icon" />
+          <input
+            type="text"
+            className="input explorer-search-input"
+            placeholder={t('searchLorePlaceholder')}
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            aria-label={t('searchLorePlaceholder')}
+          />
+        </div>
         <button
           type="button"
-          className="btn btn-primary"
+          className="btn btn-sm"
           style={{ width: '100%' }}
           disabled={!ir || wf.sources.length === 0}
           onClick={onOpenNewEntry}
         >
-          {t('newEntryBtn')}
+          <IconPlus size={14} style={{ color: 'var(--accent)' }} />
+          <span>{locale === 'ko' ? '새 로어북 항목' : 'New Lorebook Entry'}</span>
         </button>
-        <input
-          type="text"
-          className="input"
-          placeholder={t('searchLorePlaceholder')}
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          aria-label={t('searchLorePlaceholder')}
-        />
       </div>
 
       <div ref={scrollRef} className="explorer-scroll">
@@ -125,14 +153,10 @@ export function BotExplorer({
           className={`nav-item ${selection.kind === 'overview' ? 'active' : ''}`}
           onClick={() => onSelect({ kind: 'overview' })}
         >
-          <span>📋 {t('itemOverview')}</span>
-        </button>
-        <button
-          type="button"
-          className={`nav-item ${selection.kind === 'settings' ? 'active' : ''}`}
-          onClick={() => onSelect({ kind: 'settings', tab: 'appearance' })}
-        >
-          <span>{t('settingsBtn')}</span>
+          <span className="nav-item-label">
+            <IconOverview size={14} />
+            <span className="nav-entry-title">{t('itemOverview')}</span>
+          </span>
         </button>
         {wf.descriptionFile && (
           <button
@@ -142,7 +166,10 @@ export function BotExplorer({
               onSelect({ kind: 'file', path: wf.descriptionFile!, labelKey: 'itemDescription' })
             }
           >
-            <span>📝 {t('itemDescription')}</span>
+            <span className="nav-item-label">
+              <IconFileText size={14} />
+              <span className="nav-entry-title">{t('itemDescription')}</span>
+            </span>
           </button>
         )}
         {wf.creatorNotesFile && (
@@ -153,9 +180,22 @@ export function BotExplorer({
               onSelect({ kind: 'file', path: wf.creatorNotesFile!, labelKey: 'itemCreatorNotes' })
             }
           >
-            <span>💬 {t('itemCreatorNotes')}</span>
+            <span className="nav-item-label">
+              <IconMessage size={14} />
+              <span className="nav-entry-title">{t('itemCreatorNotes')}</span>
+            </span>
           </button>
         )}
+        <button
+          type="button"
+          className={`nav-item ${selection.kind === 'settings' ? 'active' : ''}`}
+          onClick={() => onSelect({ kind: 'settings', tab: 'appearance' })}
+        >
+          <span className="nav-item-label">
+            <IconSettings size={14} />
+            <span className="nav-entry-title">{locale === 'ko' ? '설정' : 'Settings'}</span>
+          </span>
+        </button>
 
         {/* First Messages */}
         {wf.greetingFiles.length > 0 && (
@@ -169,11 +209,12 @@ export function BotExplorer({
               </span>
               <button
                 type="button"
-                className="btn btn-sm"
+                className="btn btn-ghost btn-sm"
                 style={{ padding: '1px 6px', fontSize: 11 }}
                 onClick={onCreateGreeting}
               >
-                {t('addGreetingBtn')}
+                <IconPlus size={11} />
+                <span>{locale === 'ko' ? '추가' : 'Add'}</span>
               </button>
             </div>
             {wf.greetingFiles.map((gf, idx) => {
@@ -192,7 +233,10 @@ export function BotExplorer({
                     })
                   }
                 >
-                  <span className="nav-entry-title">✉️ {name}</span>
+                  <span className="nav-item-label">
+                    <IconMail size={14} />
+                    <span className="nav-entry-title">{name}</span>
+                  </span>
                   {idx === 0 && <span className="badge badge-info">1st</span>}
                 </button>
               );
@@ -216,7 +260,15 @@ export function BotExplorer({
                 onClick={() => toggleFolder(folder.id)}
               >
                 <span className="nav-entry-title">
-                  {isCollapsed ? '▸' : '▾'} 📁 {folder.name}
+                  {isCollapsed ? (
+                    <IconChevronRight size={13} />
+                  ) : (
+                    <IconChevronDown size={13} />
+                  )}
+                  {isCollapsed ? <IconFolder size={13} /> : <IconFolderOpen size={13} />}
+                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                    {folder.name}
+                  </span>
                 </span>
                 <span className="badge">{items.length}</span>
               </button>
@@ -245,7 +297,10 @@ export function BotExplorer({
         {(entriesByFolder.get(null)?.length ?? 0) > 0 && (
           <div>
             <div className="folder-toggle" style={{ cursor: 'default' }}>
-              <span>📄 {t('ungrouped')}</span>
+              <span className="nav-entry-title">
+                <IconFileText size={13} />
+                <span>{t('ungrouped')}</span>
+              </span>
               <span className="badge">{entriesByFolder.get(null)!.length}</span>
             </div>
             {entriesByFolder.get(null)!.map((entry) => (
@@ -273,7 +328,10 @@ export function BotExplorer({
               onSelect({ kind: 'file', path: wf.togglesFile!, labelKey: 'itemToggles' })
             }
           >
-            <span>🎛️ {t('itemToggles')}</span>
+            <span className="nav-item-label">
+              <IconSliders size={14} />
+              <span className="nav-entry-title">{t('itemToggles')}</span>
+            </span>
             <span className="badge">{ir?.toggles.filter((x) => x.key).length ?? 0}</span>
           </button>
         )}
@@ -291,7 +349,12 @@ export function BotExplorer({
               })
             }
           >
-            <span className="nav-entry-title">⚡ {t('itemRegex')} ({sf.split('/').pop()})</span>
+            <span className="nav-item-label">
+              <IconZap size={14} />
+              <span className="nav-entry-title">
+                {t('itemRegex')} ({sf.split('/').pop()})
+              </span>
+            </span>
             <span className="badge">{ir?.regex.length ?? 0}</span>
           </button>
         ))}
@@ -309,7 +372,12 @@ export function BotExplorer({
               })
             }
           >
-            <span className="nav-entry-title">🎨 {t('itemStyle')} ({stf.split('/').pop()})</span>
+            <span className="nav-item-label">
+              <IconPalette size={14} />
+              <span className="nav-entry-title">
+                {t('itemStyle')} ({stf.split('/').pop()})
+              </span>
+            </span>
           </button>
         ))}
 
@@ -320,21 +388,30 @@ export function BotExplorer({
           className={`nav-item ${selection.kind === 'roster' ? 'active' : ''}`}
           onClick={() => onSelect({ kind: 'roster' })}
         >
-          <span>🕸️ {t('itemRoster')}</span>
+          <span className="nav-item-label">
+            <IconNetwork size={14} />
+            <span className="nav-entry-title">{t('itemRoster')}</span>
+          </span>
         </button>
         <button
           type="button"
           className={`nav-item ${selection.kind === 'docs-sync' ? 'active' : ''}`}
           onClick={() => onSelect({ kind: 'docs-sync' })}
         >
-          <span>📊 {t('itemDocsSync')}</span>
+          <span className="nav-item-label">
+            <IconTable size={14} />
+            <span className="nav-entry-title">{t('itemDocsSync')}</span>
+          </span>
         </button>
         <button
           type="button"
           className={`nav-item ${selection.kind === 'git' ? 'active' : ''}`}
           onClick={() => onSelect({ kind: 'git' })}
         >
-          <span>🌿 {t('itemGitPanel')}</span>
+          <span className="nav-item-label">
+            <IconGitBranch size={14} />
+            <span className="nav-entry-title">{t('itemGitPanel')}</span>
+          </span>
         </button>
 
         {/* SSOT · ADR · AI Guides */}
@@ -344,7 +421,10 @@ export function BotExplorer({
           className={`nav-item ${selection.kind === 'governance' ? 'active' : ''}`}
           onClick={() => onSelect({ kind: 'governance' })}
         >
-          <span>🧭 {t('itemGovernanceHub')}</span>
+          <span className="nav-item-label">
+            <IconCompass size={14} />
+            <span className="nav-entry-title">{t('itemGovernanceHub')}</span>
+          </span>
           <span className="badge">
             {wf.docs.agentGuides.length +
               wf.docs.skillDocs.length +
@@ -362,7 +442,10 @@ export function BotExplorer({
               onSelect({ kind: 'file', path: g, labelKey: 'itemAgentsGuide', title: g })
             }
           >
-            <span className="nav-entry-title">🤖 {g}</span>
+            <span className="nav-entry-title">
+              <IconBot size={13} />
+              <span>{g}</span>
+            </span>
           </button>
         ))}
 
@@ -377,7 +460,10 @@ export function BotExplorer({
                 onSelect({ kind: 'file', path: sk, labelKey: 'itemSkillDoc', title: name })
               }
             >
-              <span className="nav-entry-title">🧩 {name}</span>
+              <span className="nav-entry-title">
+                <IconPuzzle size={13} />
+                <span>{name}</span>
+              </span>
             </button>
           );
         })}
@@ -393,7 +479,10 @@ export function BotExplorer({
                 onSelect({ kind: 'file', path: w, labelKey: 'itemWorldDoc', title: name })
               }
             >
-              <span className="nav-entry-title">🌍 {name}</span>
+              <span className="nav-entry-title">
+                <IconGlobe size={13} />
+                <span>{name}</span>
+              </span>
             </button>
           );
         })}
@@ -409,7 +498,10 @@ export function BotExplorer({
                 onSelect({ kind: 'file', path: adr, labelKey: 'itemAdr', title: name })
               }
             >
-              <span className="nav-entry-title">📐 {name}</span>
+              <span className="nav-entry-title">
+                <IconScale size={13} />
+                <span>{name}</span>
+              </span>
             </button>
           );
         })}
@@ -423,7 +515,10 @@ export function BotExplorer({
               onSelect({ kind: 'file', path: od, labelKey: 'itemOtherDoc', title: od })
             }
           >
-            <span className="nav-entry-title">📄 {od}</span>
+            <span className="nav-entry-title">
+              <IconFileText size={13} />
+              <span>{od}</span>
+            </span>
           </button>
         ))}
       </div>

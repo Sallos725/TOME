@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { DocsSyncReport } from '@tome/core';
 import type { StudioWorkspaceState } from '../../server/types.js';
 import { useI18n } from '../i18n.js';
+import { IconGlobe, IconTable } from './Icons.js';
 
 interface DocsSyncMatrixProps {
   state: StudioWorkspaceState;
@@ -68,8 +69,11 @@ export function DocsSyncMatrix({
       <div className="card">
         <div className="card-header">
           <div>
-            <h2 className="card-title">📊 {t('docsSyncTitle')}</h2>
-            <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2 }}>
+            <h2 className="card-title">
+              <IconTable size={16} style={{ color: 'var(--accent)' }} />
+              <span>{t('docsSyncTitle')}</span>
+            </h2>
+            <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 4 }}>
               {t('docsSyncSubtitle')}
             </div>
           </div>
@@ -168,7 +172,8 @@ export function DocsSyncMatrix({
                     className="btn btn-sm"
                     onClick={() => onOpenWorldDoc(doc)}
                   >
-                    🌍 {doc}
+                    <IconGlobe size={13} style={{ color: 'var(--info)' }} />
+                    <span>{doc}</span>
                   </button>
                 ))}
               </div>
@@ -212,7 +217,15 @@ export function DocsSyncMatrix({
             </div>
 
             {/* Roster Matrix Table */}
-            <div ref={tableScrollRef} style={{ overflowX: 'auto' }}>
+            <div
+              ref={tableScrollRef}
+              style={{
+                overflowX: 'auto',
+                border: '1px solid var(--border)',
+                borderRadius: 10,
+                background: 'var(--bg)',
+              }}
+            >
               <table className="data-table">
                 <thead>
                   <tr>

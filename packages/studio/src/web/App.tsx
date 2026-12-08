@@ -6,6 +6,17 @@ import { CardOverviewEditor } from './components/CardOverviewEditor.js';
 import { DocsSyncMatrix } from './components/DocsSyncMatrix.js';
 import { EntryEditor } from './components/EntryEditor.js';
 import { GitPanel } from './components/GitPanel.js';
+import {
+  IconAlert,
+  IconChevronDown,
+  IconChevronRight,
+  IconDownload,
+  IconLogo,
+  IconPackage,
+  IconPanelRight,
+  IconRefresh,
+  IconSettings,
+} from './components/Icons.js';
 import { LiveDock } from './components/LiveDock.js';
 import { NewEntryModal } from './components/NewEntryModal.js';
 import { ProblemsDrawer } from './components/ProblemsDrawer.js';
@@ -54,8 +65,28 @@ export function App() {
   const [showNewEntry, setShowNewEntry] = useState(false);
   const [showAiSettings, setShowAiSettings] = useState(false);
   const [showWorkspaces, setShowWorkspaces] = useState(false);
+  const [showExportMenu, setShowExportMenu] = useState(false);
+  const exportMenuRef = useRef<HTMLDivElement>(null);
   const [aiConfig, setAiConfig] = useState<AiPublicConfig | null>(null);
   const [toast, setToast] = useState<{ text: string; isError?: boolean } | null>(null);
+
+  useEffect(() => {
+    if (!showExportMenu) return;
+    const onDocClick = (e: MouseEvent) => {
+      if (exportMenuRef.current && !exportMenuRef.current.contains(e.target as Node)) {
+        setShowExportMenu(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShowExportMenu(false);
+    };
+    document.addEventListener('mousedown', onDocClick);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDocClick);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [showExportMenu]);
 
   useEffect(() => {
     void (async () => {
@@ -125,48 +156,80 @@ export function App() {
         {/* Global Top Header */}
         <header className="topbar">
           <div className="topbar-left">
-            <span className="brand">{t('brand')}</span>
-            <div className="workspace-meta">
+            <div className="brand-mark">
+              <span className="brand-glyph">
+                <IconLogo size={14} />
+              </span>
+              <span>TOME</span>
+            </div>
+            <span className="topbar-slash">/</span>
+            <button
+              type="button"
+              className="workspace-pill"
+              onClick={() => setShowWorkspaces(true)}
+              title={`${state?.targetDir ?? ''} — 클릭하여 프로젝트·Worktree 전환`}
+            >
               <span className="workspace-name">
                 {state?.ir?.card.name ?? t('loadingWorkspace')}
               </span>
-              <span className="workspace-path">{state?.targetDir ?? ''}</span>
-            </div>
+              {state?.ir?.manifest.kind && (
+                <span className="workspace-kind-tag">{state.ir.manifest.kind}</span>
+              )}
+              <IconChevronDown size={13} style={{ color: 'var(--text-subtle)' }} />
+            </button>
           </div>
 
           <div className="topbar-right">
             <span
-              className={`badge ${
-                wsStatus === 'live'
-                  ? 'badge-ok'
-                  : wsStatus === 'reconnecting'
-                    ? 'badge-warn'
-                    : 'badge-info'
-              }`}
+              className="live-indicator"
+              title={`rev #${state?.revision ?? 0} · ${state?.targetDir ?? ''}`}
             >
-              ● {wsStatus === 'live' ? t('wsLive') : wsStatus === 'reconnecting' ? t('wsReconnecting') : t('wsConnecting')}
+              <span
+                className={`live-dot ${
+                  wsStatus === 'live' ? 'ok' : wsStatus === 'reconnecting' ? 'warn' : ''
+                }`}
+              />
+              <span>
+                {wsStatus === 'live'
+                  ? t('wsLive')
+                  : wsStatus === 'reconnecting'
+                    ? t('wsReconnecting')
+                    : t('wsConnecting')}
+              </span>
+              {state && <span className="mono" style={{ opacity: 0.7 }}>#{state.revision}</span>}
             </span>
 
-            {state && (
-              <>
-                <span className="badge badge-mono">rev #{state.revision}</span>
-                {state.stale && <span className="badge badge-warn">{t('staleBadge')}</span>}
-              </>
-            )}
+            {state?.stale && <span className="badge badge-warn">{t('staleBadge')}</span>}
 
-            {/* Project Switcher Button */}
+            <span className="topbar-sep" />
+
+            {/* Explicit ON/OFF Live Preview Dock Toggle */}
             <button
               type="button"
-              className="btn btn-sm"
-              onClick={() => setShowWorkspaces(true)}
+              className="toggle-btn"
+              aria-pressed={showLiveDock}
+              onClick={() => setShowLiveDock((v) => !v)}
+              title={t('livePreviewToggle')}
             >
-              {t('projectSwitchBtn')}
+              <IconPanelRight size={13} />
+              <span>{showLiveDock ? 'ON' : 'OFF'}</span>
+            </button>
+
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm btn-icon"
+              disabled={refreshing}
+              onClick={() => void triggerRefresh()}
+              title={t('refresh')}
+              aria-label={t('refresh')}
+            >
+              <IconRefresh size={14} />
             </button>
 
             {/* Unified Settings View Button */}
             <button
               type="button"
-              className={`btn btn-sm${selection.kind === 'settings' ? ' btn-primary' : ''}`}
+              className={`btn btn-ghost btn-sm${selection.kind === 'settings' ? ' active' : ''}`}
               onClick={() =>
                 setSelection(
                   selection.kind === 'settings'
@@ -175,68 +238,103 @@ export function App() {
                 )
               }
             >
-              {t('settingsBtn')}
-              {aiConfig?.hasCredentials ? ' ●' : ''}
+              <IconSettings size={14} />
+              <span>{locale === 'ko' ? '설정' : 'Settings'}</span>
+              {aiConfig?.hasCredentials && (
+                <span className="live-dot ok" style={{ width: 6, height: 6 }} />
+              )}
             </button>
 
-            {/* Explicit ON/OFF Live Preview Dock Toggle */}
-            <button
-              type="button"
-              className="toggle-btn"
-              aria-pressed={showLiveDock}
-              onClick={() => setShowLiveDock((v) => !v)}
-            >
-              {t('livePreviewToggle')}: {showLiveDock ? 'ON' : 'OFF'}
-            </button>
+            {/* Unified Export & Build Dropdown */}
+            <div className="dropdown-wrap" ref={exportMenuRef}>
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                disabled={!state?.buildEnabled || building}
+                aria-expanded={showExportMenu}
+                aria-haspopup="menu"
+                onClick={() => setShowExportMenu((v) => !v)}
+                title={state?.buildEnabled ? t('buildTooltipOk') : t('buildTooltipDisabled')}
+              >
+                <IconDownload size={14} />
+                <span>{building ? t('building') : locale === 'ko' ? '내보내기' : 'Export'}</span>
+                <IconChevronDown size={13} />
+              </button>
 
-            <button
-              type="button"
-              className="btn btn-sm"
-              disabled={refreshing}
-              onClick={() => void triggerRefresh()}
-            >
-              {refreshing ? t('refreshing') : t('refresh')}
-            </button>
-
-            <a
-              href={state?.buildEnabled ? '/api/export?format=auto' : undefined}
-              className={`btn btn-sm${!state?.buildEnabled ? ' disabled' : ''}`}
-              aria-disabled={!state?.buildEnabled}
-              onClick={(e) => {
-                if (!state?.buildEnabled) e.preventDefault();
-              }}
-              title={
-                state?.buildEnabled
-                  ? t('downloadCharxTooltip')
-                  : t('buildTooltipDisabled')
-              }
-              style={{
-                textDecoration: 'none',
-                opacity: state?.buildEnabled ? 1 : 0.45,
-                pointerEvents: state?.buildEnabled ? 'auto' : 'none',
-              }}
-            >
-              {state?.ir?.manifest.kind === 'module'
-                ? t('downloadModuleCharx')
-                : t('downloadCharx')}
-            </a>
-
-            <button
-              type="button"
-              className="btn btn-primary btn-sm"
-              disabled={!state?.buildEnabled || building}
-              onClick={() => void handleBuildClick()}
-              title={state?.buildEnabled ? t('buildTooltipOk') : t('buildTooltipDisabled')}
-            >
-              {building ? t('building') : t('exportBuild')}
-            </button>
+              {showExportMenu && state?.buildEnabled && (
+                <div className="dropdown-menu" role="menu">
+                  <div className="dropdown-section-label">
+                    {locale === 'ko' ? 'RisuAI 패키지 다운로드' : 'Download RisuAI Package'}
+                  </div>
+                  <a
+                    href="/api/export?format=charx"
+                    className="dropdown-item"
+                    role="menuitem"
+                    onClick={() => setShowExportMenu(false)}
+                  >
+                    <span className="dropdown-item-main">
+                      <IconPackage size={14} style={{ color: 'var(--accent)' }} />
+                      <span>Character Card</span>
+                    </span>
+                    <span className="dropdown-item-hint">.charx</span>
+                  </a>
+                  <a
+                    href="/api/export?format=module-charx"
+                    className="dropdown-item"
+                    role="menuitem"
+                    onClick={() => setShowExportMenu(false)}
+                  >
+                    <span className="dropdown-item-main">
+                      <IconPackage size={14} style={{ color: 'var(--info)' }} />
+                      <span>RisuAI Module</span>
+                    </span>
+                    <span className="dropdown-item-hint">.module.charx</span>
+                  </a>
+                  <a
+                    href="/api/export?format=risum"
+                    className="dropdown-item"
+                    role="menuitem"
+                    onClick={() => setShowExportMenu(false)}
+                  >
+                    <span className="dropdown-item-main">
+                      <IconPackage size={14} style={{ color: 'var(--text-muted)' }} />
+                      <span>Legacy Module</span>
+                    </span>
+                    <span className="dropdown-item-hint">.risum</span>
+                  </a>
+                  <div className="dropdown-divider" />
+                  <div className="dropdown-section-label">
+                    {locale === 'ko' ? '로컬 빌드 출력' : 'Local Build Output'}
+                  </div>
+                  <button
+                    type="button"
+                    className="dropdown-item"
+                    role="menuitem"
+                    disabled={building}
+                    onClick={() => {
+                      setShowExportMenu(false);
+                      void handleBuildClick();
+                    }}
+                  >
+                    <span className="dropdown-item-main">
+                      <IconDownload size={14} style={{ color: 'var(--ok)' }} />
+                      <span>{locale === 'ko' ? 'dist/ 폴더에 JSON 빌드' : 'Build JSON to dist/'}</span>
+                    </span>
+                    <span className="dropdown-item-hint">dist/</span>
+                  </button>
+                </div>
+              )}
+            </div>
           </div>
         </header>
 
         {/* Stale Banner */}
         {state?.stale && (
           <div className="stale-banner" role="alert">
-            <span>⚠ {t('staleBanner')}</span>
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}>
+              <IconAlert size={14} />
+              <span>{t('staleBanner')}</span>
+            </span>
             <button type="button" className="btn btn-sm" onClick={() => setShowProblems(true)}>
               {t('viewErrors')}
             </button>
@@ -399,21 +497,31 @@ export function App() {
           <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
             <button
               type="button"
-              className="btn btn-sm"
+              className="statusbar-btn"
               onClick={() => setShowProblems((v) => !v)}
             >
-              {showProblems ? '▾' : '▸'} {t('problemsDrawer')}: {state?.summary.error ?? 0}{' '}
-              {t('errorsShort')} · {state?.summary.warn ?? 0} {t('warnsShort')} ·{' '}
-              {state?.summary.info ?? 0} {t('infosShort')}
+              {showProblems ? <IconChevronDown size={12} /> : <IconChevronRight size={12} />}
+              <span>
+                {t('problemsDrawer')}:{' '}
+                <strong style={{ color: (state?.summary.error ?? 0) > 0 ? 'var(--err)' : 'inherit' }}>
+                  {state?.summary.error ?? 0}
+                </strong>{' '}
+                {t('errorsShort')} ·{' '}
+                <strong style={{ color: (state?.summary.warn ?? 0) > 0 ? 'var(--warn)' : 'inherit' }}>
+                  {state?.summary.warn ?? 0}
+                </strong>{' '}
+                {t('warnsShort')} · {state?.summary.info ?? 0} {t('infosShort')}
+              </span>
             </button>
             {defaultBudget && (
-              <span className="badge badge-mono">
-                {t('statEntries')} 상시: ~{defaultBudget.totalTokens} {t('approxTokens')}
+              <span className="mono" style={{ fontSize: 11, color: 'var(--text-subtle)' }}>
+                alwaysActive: {defaultBudget.approximate ? '~' : ''}
+                {defaultBudget.totalTokens.toLocaleString()} tok ({defaultBudget.tokenizerName})
               </span>
             )}
           </div>
-          <div className="mono" style={{ color: 'var(--text-muted)' }}>
-            Git/Markdown SSOT · Minimal-diff Write-back
+          <div className="mono" style={{ fontSize: 11, color: 'var(--text-subtle)' }}>
+            Git SSOT · Minimal-diff Write-back
           </div>
         </footer>
 

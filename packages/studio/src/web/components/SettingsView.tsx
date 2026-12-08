@@ -4,6 +4,7 @@ import type { AiPublicConfig } from '../../server/ai-config.js';
 import { useI18n, type Locale } from '../i18n.js';
 import type { StudioFontScale, StudioTheme } from '../theme.js';
 import { AiSettingsModal } from './AiSettingsModal.js';
+import { IconBot, IconCpu, IconPalette, IconPlug, IconSettings } from './Icons.js';
 
 export type SettingsTab = 'appearance' | 'tokenizer' | 'ai' | 'mcp';
 
@@ -144,8 +145,11 @@ export function SettingsView({
       <div className="card" style={{ marginBottom: 14 }}>
         <div className="card-header">
           <div>
-            <h2 className="card-title">⚙️ {t('settingsTitle')}</h2>
-            <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2 }}>
+            <h2 className="card-title">
+              <IconSettings size={17} style={{ color: 'var(--accent)' }} />
+              <span>{t('settingsTitle')}</span>
+            </h2>
+            <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 4 }}>
               {t('settingsSubtitle')}
             </div>
           </div>
@@ -159,7 +163,8 @@ export function SettingsView({
             className={`seg-tab${tab === 'appearance' ? ' active' : ''}`}
             onClick={() => setTab('appearance')}
           >
-            🎨 {t('settingsTabAppearance')}
+            <IconPalette size={14} />
+            <span>{t('settingsTabAppearance')}</span>
           </button>
           <button
             type="button"
@@ -168,7 +173,10 @@ export function SettingsView({
             className={`seg-tab${tab === 'tokenizer' ? ' active' : ''}`}
             onClick={() => setTab('tokenizer')}
           >
-            🧮 {t('settingsTabTokenizer')} ({activeTokenizer})
+            <IconCpu size={14} />
+            <span>
+              {t('settingsTabTokenizer')} ({activeTokenizer})
+            </span>
           </button>
           <button
             type="button"
@@ -177,8 +185,14 @@ export function SettingsView({
             className={`seg-tab${tab === 'ai' ? ' active' : ''}`}
             onClick={() => setTab('ai')}
           >
-            🤖 {t('settingsTabAi')}
-            {aiConfig?.hasCredentials ? ' ●' : ''}
+            <IconBot size={14} />
+            <span>{t('settingsTabAi')}</span>
+            {aiConfig?.hasCredentials && (
+              <span
+                className="live-dot ok"
+                style={{ width: 6, height: 6, boxShadow: 'none' }}
+              />
+            )}
           </button>
           <button
             type="button"
@@ -187,7 +201,8 @@ export function SettingsView({
             className={`seg-tab${tab === 'mcp' ? ' active' : ''}`}
             onClick={() => setTab('mcp')}
           >
-            🔌 {t('settingsTabMcp')}
+            <IconPlug size={14} />
+            <span>{t('settingsTabMcp')}</span>
           </button>
         </div>
       </div>
@@ -196,8 +211,9 @@ export function SettingsView({
       {tab === 'appearance' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
           <div className="card">
-            <h3 className="card-title" style={{ marginBottom: 10 }}>
-              🎨 {t('settingsThemeLabel')}
+            <h3 className="card-title" style={{ marginBottom: 12 }}>
+              <IconPalette size={15} style={{ color: 'var(--accent)' }} />
+              <span>{t('settingsThemeLabel')}</span>
             </h3>
             <div className="theme-grid">
               {THEME_CARDS.map((card) => {
@@ -293,7 +309,8 @@ export function SettingsView({
       {tab === 'tokenizer' && (
         <div className="card">
           <h3 className="card-title" style={{ marginBottom: 6 }}>
-            🧮 {t('settingsTokenizerTitle')}
+            <IconCpu size={15} style={{ color: 'var(--accent)' }} />
+            <span>{t('settingsTokenizerTitle')}</span>
           </h3>
           <div style={{ fontSize: 12, color: 'var(--text-muted)', marginBottom: 12 }}>
             {t('settingsTokenizerDesc')}
@@ -343,7 +360,8 @@ export function SettingsView({
       {tab === 'mcp' && (
         <div className="card">
           <h3 className="card-title" style={{ marginBottom: 8 }}>
-            🔌 {t('settingsMcpTitle')}
+            <IconPlug size={15} style={{ color: 'var(--accent)' }} />
+            <span>{t('settingsMcpTitle')}</span>
           </h3>
           <div style={{ fontSize: 12.5, color: 'var(--text-muted)', marginBottom: 12 }}>
             {t('settingsMcpDesc')}

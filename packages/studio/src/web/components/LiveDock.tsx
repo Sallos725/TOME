@@ -11,6 +11,7 @@ import { useScrollPreservation } from '../hooks/useScrollPreservation.js';
 import { useI18n } from '../i18n.js';
 import { AiChatPanel } from './AiChatPanel.js';
 import { DiffHighlightView } from './DiffHighlightView.js';
+import { IconActivity, IconBot, IconDiff, IconEye } from './Icons.js';
 
 interface LiveDockProps {
   state: StudioWorkspaceState;
@@ -159,28 +160,34 @@ export function LiveDock({
           className={`dock-tab ${dockTab === 'ai' ? 'active' : ''}`}
           onClick={() => setDockTab('ai')}
         >
-          🤖 {t('dockTabAiChat')}
+          <IconBot size={13} />
+          <span>{t('dockTabAiChat')}</span>
         </button>
         <button
           type="button"
           className={`dock-tab ${dockTab === 'changes' ? 'active' : ''}`}
           onClick={() => setDockTab('changes')}
         >
-          ✨ {t('dockTabChanges')} ({changes.length})
+          <IconDiff size={13} />
+          <span>{t('dockTabChanges')}</span>
+          {changes.length > 0 && <span className="badge">{changes.length}</span>}
         </button>
         <button
           type="button"
           className={`dock-tab ${dockTab === 'hud' ? 'active' : ''}`}
           onClick={() => setDockTab('hud')}
         >
-          🎨 {t('liveTabHud')}
+          <IconEye size={13} />
+          <span>{t('liveTabHud')}</span>
         </button>
         <button
           type="button"
           className={`dock-tab ${dockTab === 'probe' ? 'active' : ''}`}
           onClick={() => setDockTab('probe')}
         >
-          🔍 {t('liveTabProbe')} ({probeRes?.probe.matched.length ?? 0})
+          <IconActivity size={13} />
+          <span>{t('liveTabProbe')}</span>
+          {probeRes && <span className="badge">{probeRes.probe.matched.length}</span>}
         </button>
       </div>
 
