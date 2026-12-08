@@ -14,3 +14,4 @@ export * from './probe.js';
 export * from './linter.js';
 export * from './emitters.js';
 export * from './compiler.js';
+export * from './regex-sim.js';
