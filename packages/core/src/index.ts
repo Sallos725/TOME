@@ -6,3 +6,5 @@ export * from './yaml-ast.js';
 export * from './manifest.js';
 export * from './decorators.js';
 export * from './readers.js';
+export * from './transforms.js';
+export * from './resolver.js';
