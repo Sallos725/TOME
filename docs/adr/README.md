@@ -9,3 +9,4 @@ TOME의 주요 아키텍처 및 구현 결정을 기록합니다.
 | [0003](./0003-cbs-partial-evaluator-and-pluggable-tokenizer.md) | CBS 부분 평가기와 플러그형 토크나이저 | Accepted | 2026-12-08 |
 | [0004](./0004-studio-frontend-stack-and-revision-sync.md) | Local Web Studio 프론트엔드 스택과 리비전 동기화 계약 | Accepted | 2026-12-08 |
 | [0005](./0005-risuai-live-lab-regex-and-css-sandbox.md) | Live Lab 정규식 시뮬레이터와 RisuAI CSS/HTML 샌드박스 | Accepted | 2026-12-08 |
+| [0006](./0006-studio-authoring-ide-and-minimal-diff-writeback.md) | Studio 3단 제작 IDE 전환, 최소 Diff 역기록 및 한국어 기본 i18n | Accepted | 2026-12-08 |
