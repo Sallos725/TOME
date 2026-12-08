@@ -1,0 +1,1048 @@
+import { randomBytes } from 'node:crypto';
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import { existsSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import chokidar, { type FSWatcher } from 'chokidar';
+import { WebSocketServer, type WebSocket } from 'ws';
+import {
+  buildDefaultToggleMap,
+  compileProject,
+  computeBudgetReport,
+  parseManifest,
+  prepareRisuHtmlPreview,
+  probeBotIR,
+  simulateRegexScripts,
+  type BotIR,
+  type ProbeInput,
+} from '@tome/core';
+import {
+  loadAiStoredConfig,
+  saveAiConfig,
+  toPublicAiConfig,
+  type AiConfigUpdateInput,
+} from './ai-config.js';
+import {
+  buildAuthoringSystemPrompt,
+  callAiProvider,
+  testAiConnection,
+} from './ai-provider.js';
+import { computeLineDiff, dryRunProposedEdits, type FileDiffSummary } from './diff.js';
+import {
+  commitGitChanges,
+  getGitCommitDetail,
+  getGitLog,
+  getGitStatus,
+} from './git-service.js';
+import {
+  initStarterWorkspace,
+  listWorkspaces,
+  registerWorkspacePath,
+  removeWorkspacePath,
+  type InitWorkspaceRequest,
+} from './workspaces.js';
+import type {
+  AiApplyRequest,
+  AiApplyResponse,
+  AiChatRequest,
+  AiChatResponse,
+  AiContextBundleResponse,
+  CreateAdrRequest,
+  CreateEntryRequest,
+  CreateGreetingRequest,
+  DeleteEntryRequest,
+  ProposedFileEdit,
+  SaveCardMetaRequest,
+  SaveEntryRequest,
+  SaveFileRequest,
+  StudioBuildOutcome,
+  StudioChangeRecord,
+  StudioPreviewRequest,
+  StudioPreviewResponse,
+  StudioProbeResponse,
+  StudioWorkspaceFiles,
+  StudioWorkspaceState,
+  StudioWsMessage,
+} from './types.js';
+import {
+  publishStudioArtifacts,
+  readStudioWorkspaceSnapshot,
+  resolveStudioTimestamp,
+} from './workspace-io.js';
+import {
+  assertInsideWorkspace,
+  buildAiContextBundle,
+  createAdrWriteback,
+  createAgentsGuideWriteback,
+  createEntryWriteback,
+  createGreetingWriteback,
+  createSkillsDocWriteback,
+  deleteEntryWriteback,
+  discoverGovernanceDocs,
+  readWorkspaceTextFile,
+  saveCardMetaWriteback,
+  saveEntryWriteback,
+  writeWorkspaceTextFile,
+} from './writeback.js';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const DEFAULT_WEB_DIST = path.resolve(__dirname, '..', 'web');
+
+const MIME_TYPES: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.ico': 'image/x-icon',
+};
+
+export interface StudioServerOptions {
+  targetDir: string;
+  outDir?: string;
+  host?: string;
+  port?: number;
+  webDistDir?: string;
+  watch?: boolean;
+  debounceMs?: number;
+  /** Optional test hook to inject artificial delay during refresh for stale-discard testing */
+  beforeCompileHook?: (requestedRevision: number) => Promise<void>;
+}
+
+export interface RunningStudioServer {
+  url: string;
+  wsUrl: string;
+  port: number;
+  host: string;
+  getState: () => StudioWorkspaceState;
+  refresh: () => Promise<StudioWorkspaceState>;
+  close: () => Promise<void>;
+}
+
+function sendJson(res: ServerResponse, statusCode: number, body: unknown): void {
+  const payload = JSON.stringify(body);
+  res.writeHead(statusCode, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store',
+  });
+  res.end(payload);
+}
+
+async function readJsonBody(req: IncomingMessage): Promise<unknown> {
+  const chunks: Buffer[] = [];
+  for await (const chunk of req) {
+    chunks.push(typeof chunk === 'string' ? Buffer.from(chunk) : chunk);
+  }
+  const text = Buffer.concat(chunks).toString('utf8').trim();
+  if (!text) return {};
+  return JSON.parse(text);
+}
+
+export async function startStudioServer(
+  options: StudioServerOptions,
+): Promise<RunningStudioServer> {
+  let targetDir = path.resolve(options.targetDir);
+  let outDir = path.resolve(options.outDir ?? path.join(targetDir, 'dist'));
+  const host = options.host ?? '127.0.0.1';
+  const port = options.port ?? 4173;
+  const webDistDir = options.webDistDir ?? DEFAULT_WEB_DIST;
+  const debounceMs = options.debounceMs ?? 80;
+
+  let requestedRevision = 0;
+  let lastValidIr: BotIR | null = null;
+  let lastBuild: StudioBuildOutcome | null = null;
+
+  const emptyWorkspaceFiles: StudioWorkspaceFiles = {
+    styleFiles: [],
+    greetingFiles: [],
+    scriptFiles: [],
+    sources: [],
+    docs: {
+      agentGuides: [],
+      skillDocs: [],
+      adrs: [],
+      worldDocs: [],
+      otherDocs: [],
+    },
+  };
+
+  const recentChanges: StudioChangeRecord[] = [];
+  const pushChangeRecord = (
+    source: 'ai' | 'studio',
+    summary: string,
+    files: FileDiffSummary[],
+  ): StudioChangeRecord => {
+    const rec: StudioChangeRecord = {
+      id: `${Date.now()}-${randomBytes(3).toString('hex')}`,
+      source,
+      timestamp: new Date().toISOString(),
+      summary,
+      files,
+    };
+    recentChanges.unshift(rec);
+    if (recentChanges.length > 25) recentChanges.length = 25;
+    return rec;
+  };
+
+  const computeDiffsForProposed = async (
+    edits: ProposedFileEdit[],
+  ): Promise<FileDiffSummary[]> => {
+    const diffs: FileDiffSummary[] = [];
+    for (const edit of edits) {
+      const { relPath } = assertInsideWorkspace(targetDir, edit.path);
+      let before: string | null = null;
+      try {
+        const existing = await readWorkspaceTextFile(targetDir, relPath);
+        before = existing.content;
+      } catch {
+        before = null;
+      }
+      diffs.push(computeLineDiff(relPath, before, edit.content));
+    }
+    return diffs;
+  };
+
+  let state: StudioWorkspaceState = {
+    revision: 0,
+    targetDir,
+    status: 'invalid',
+    stale: false,
+    buildEnabled: false,
+    diagnostics: [],
+    summary: { error: 0, warn: 0, info: 0 },
+    ir: null,
+    workspaceFiles: emptyWorkspaceFiles,
+    budget: [],
+    outputFilenames: null,
+    lastBuild: null,
+    updatedAt: new Date().toISOString(),
+  };
+
+  const clients = new Set<WebSocket>();
+
+  const broadcastState = (next: StudioWorkspaceState) => {
+    const msg: StudioWsMessage = { type: 'state', payload: next };
+    const serialized = JSON.stringify(msg);
+    for (const ws of clients) {
+      if (ws.readyState === ws.OPEN) {
+        ws.send(serialized);
+      }
+    }
+  };
+
+  const refresh = async (): Promise<StudioWorkspaceState> => {
+    const myRevision = ++requestedRevision;
+    if (options.beforeCompileHook) {
+      await options.beforeCompileHook(myRevision);
+    }
+
+    let nextState: StudioWorkspaceState;
+    try {
+      const loaded = await readStudioWorkspaceSnapshot(targetDir);
+      const compiled = compileProject(loaded.snapshot);
+      const governanceDocs = await discoverGovernanceDocs(targetDir);
+
+      // Discard slow refresh if a newer revision has already been requested
+      if (myRevision !== requestedRevision) {
+        return state;
+      }
+
+      const globs = loaded.snapshot.resolvedGlobs ?? {};
+      const extractWorkspaceFiles = (ir: BotIR | null): StudioWorkspaceFiles => {
+        if (!ir) return { ...state.workspaceFiles, docs: governanceDocs };
+        const scriptFiles: string[] = [];
+        for (let i = 0; i < ir.manifest.scripts.length; i++) {
+          scriptFiles.push(...(globs[`scripts:${i}`] ?? []));
+        }
+        return {
+          descriptionFile:
+            typeof ir.manifest.card.description === 'object'
+              ? ir.manifest.card.description.file
+              : undefined,
+          creatorNotesFile:
+            typeof ir.manifest.card.creatorNotes === 'object'
+              ? ir.manifest.card.creatorNotes.file
+              : undefined,
+          togglesFile:
+            typeof ir.manifest.card.toggles === 'object'
+              ? ir.manifest.card.toggles.file
+              : undefined,
+          defaultVariablesFile:
+            typeof ir.manifest.card.defaultVariables === 'object'
+              ? ir.manifest.card.defaultVariables.file
+              : undefined,
+          styleFiles: globs['card.style'] ?? [],
+          greetingFiles: globs['card.greetings'] ?? [],
+          scriptFiles,
+          sources: ir.manifest.sources.map((s) => ({
+            id: s.id,
+            format: s.format,
+            files: globs[`source:${s.id}`] ?? [],
+          })),
+          docs: governanceDocs,
+        };
+      };
+
+      if (!compiled.hasErrors && compiled.ir) {
+        lastValidIr = compiled.ir;
+        nextState = {
+          revision: myRevision,
+          targetDir,
+          status: 'valid',
+          stale: false,
+          buildEnabled: true,
+          diagnostics: compiled.diagnostics,
+          summary: compiled.summary,
+          ir: compiled.ir,
+          workspaceFiles: extractWorkspaceFiles(compiled.ir),
+          budget: computeBudgetReport(compiled.ir),
+          outputFilenames: compiled.outputFilenames,
+          lastBuild,
+          updatedAt: new Date().toISOString(),
+        };
+      } else {
+        const previewIr = lastValidIr;
+        nextState = {
+          revision: myRevision,
+          targetDir,
+          status: 'invalid',
+          stale: previewIr !== null,
+          buildEnabled: false,
+          diagnostics: compiled.diagnostics,
+          summary: compiled.summary,
+          ir: previewIr,
+          workspaceFiles: extractWorkspaceFiles(previewIr),
+          budget: previewIr ? computeBudgetReport(previewIr) : [],
+          outputFilenames: compiled.outputFilenames,
+          lastBuild,
+          updatedAt: new Date().toISOString(),
+        };
+      }
+    } catch (err) {
+      if (myRevision !== requestedRevision) {
+        return state;
+      }
+      const message = err instanceof Error ? err.message : String(err);
+      nextState = {
+        revision: myRevision,
+        targetDir,
+        status: 'invalid',
+        stale: lastValidIr !== null,
+        buildEnabled: false,
+        diagnostics: [],
+        summary: { error: 1, warn: 0, info: 0 },
+        operationalError: message,
+        ir: lastValidIr,
+        workspaceFiles: state.workspaceFiles,
+        budget: lastValidIr ? computeBudgetReport(lastValidIr) : [],
+        outputFilenames: null,
+        lastBuild,
+        updatedAt: new Date().toISOString(),
+      };
+    }
+
+    state = nextState;
+    broadcastState(state);
+    return state;
+  };
+
+  // Initial refresh & register workspace in ~/.tome/workspaces.json
+  await refresh();
+  await registerWorkspacePath(targetDir, state.ir?.card.name).catch(() => {});
+
+  // File watcher excluding generated outputs & VCS/deps (rebindable on workspace switch)
+  let watcher: FSWatcher | null = null;
+  let debounceTimer: ReturnType<typeof setTimeout> | null = null;
+
+  const startWatcher = () => {
+    if (options.watch === false) return;
+    const absOutNorm = path.resolve(outDir);
+    const currentDir = targetDir;
+    watcher = chokidar.watch(currentDir, {
+      ignoreInitial: true,
+      awaitWriteFinish: {
+        stabilityThreshold: 50,
+        pollInterval: 20,
+      },
+      ignored: (watchPath: string) => {
+        const abs = path.resolve(watchPath);
+        if (abs === absOutNorm || abs.startsWith(`${absOutNorm}${path.sep}`)) {
+          return true;
+        }
+        const rel = path.relative(currentDir, abs).replace(/\\/g, '/');
+        if (!rel || rel.startsWith('..')) return false;
+        const segments = rel.split('/');
+        if (
+          segments.includes('.git') ||
+          segments.includes('node_modules') ||
+          segments.includes('dist')
+        ) {
+          return true;
+        }
+        const base = path.basename(abs);
+        if (base === '.tome-build.lock' || base.startsWith('.tome-tmp-')) {
+          return true;
+        }
+        return false;
+      },
+    });
+
+    const scheduleRefresh = () => {
+      if (debounceTimer) clearTimeout(debounceTimer);
+      debounceTimer = setTimeout(() => {
+        debounceTimer = null;
+        void refresh();
+      }, debounceMs);
+    };
+
+    watcher.on('add', scheduleRefresh);
+    watcher.on('change', scheduleRefresh);
+    watcher.on('unlink', scheduleRefresh);
+    watcher.on('addDir', scheduleRefresh);
+    watcher.on('unlinkDir', scheduleRefresh);
+  };
+
+  const switchWorkspace = async (nextDirRaw: string): Promise<StudioWorkspaceState> => {
+    const absNext = path.resolve(nextDirRaw.trim());
+    if (!existsSync(absNext)) {
+      throw new Error(`Directory "${absNext}" does not exist`);
+    }
+    if (debounceTimer) {
+      clearTimeout(debounceTimer);
+      debounceTimer = null;
+    }
+    if (watcher) {
+      await watcher.close();
+      watcher = null;
+    }
+    targetDir = absNext;
+    outDir = path.resolve(path.join(targetDir, 'dist'));
+    lastValidIr = null;
+    lastBuild = null;
+    recentChanges.length = 0;
+
+    const latest = await refresh();
+    await registerWorkspacePath(targetDir, latest.ir?.card.name).catch(() => {});
+    startWatcher();
+    return latest;
+  };
+
+  startWatcher();
+
+  const server: Server = createServer(async (req, res) => {
+    const reqUrl = new URL(req.url ?? '/', `http://${host}:${port}`);
+    const pathname = reqUrl.pathname;
+
+    try {
+      // --- API routes ---
+      if (pathname === '/api/state' && req.method === 'GET') {
+        sendJson(res, 200, state);
+        return;
+      }
+
+      if (pathname === '/api/refresh' && req.method === 'POST') {
+        const latest = await refresh();
+        sendJson(res, 200, latest);
+        return;
+      }
+
+      if (pathname === '/api/file' && req.method === 'GET') {
+        const relPath = reqUrl.searchParams.get('path') ?? '';
+        try {
+          const data = await readWorkspaceTextFile(targetDir, relPath);
+          sendJson(res, 200, data);
+        } catch (err) {
+          sendJson(res, 400, { error: err instanceof Error ? err.message : String(err) });
+        }
+        return;
+      }
+
+      if (pathname === '/api/save/file' && req.method === 'POST') {
+        try {
+          const body = (await readJsonBody(req)) as SaveFileRequest;
+          const diffs = await computeDiffsForProposed([
+            { path: body.path, content: body.content },
+          ]);
+          const resWrite = await writeWorkspaceTextFile(targetDir, body.path, body.content);
+          pushChangeRecord('studio', `파일 수정: ${resWrite.path}`, diffs);
+          const latest = await refresh();
+          sendJson(res, 200, { ok: true, ...resWrite, state: latest });
+        } catch (err) {
+          sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : String(err) });
+        }
+        return;
+      }
+
+      if (pathname === '/api/save/entry' && req.method === 'POST') {
+        if (!state.ir) {
+          sendJson(res, 409, { ok: false, error: 'No valid workspace IR available' });
+          return;
+        }
+        try {
+          const body = (await readJsonBody(req)) as SaveEntryRequest;
+          const targetEntry = state.ir.lorebook.entries.find((e) => e.uid === body.uid);
+          let beforeContent: string | null = null;
+          if (targetEntry) {
+            beforeContent = await readWorkspaceTextFile(targetDir, targetEntry.origin.file)
+              .then((r) => r.content)
+              .catch(() => null);
+          }
+          const resWrite = await saveEntryWriteback(targetDir, state.ir, body);
+          const afterContent = await readWorkspaceTextFile(targetDir, resWrite.path)
+            .then((r) => r.content)
+            .catch(() => '');
+          pushChangeRecord(
+            'studio',
+            `로어북 편집: ${targetEntry?.title ?? resWrite.path}`,
+            [computeLineDiff(resWrite.path, beforeContent, afterContent)],
+          );
+          const latest = await refresh();
+          sendJson(res, 200, { ok: true, ...resWrite, state: latest });
+        } catch (err) {
+          sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : String(err) });
+        }
+        return;
+      }
+
+      if (pathname === '/api/create/entry' && req.method === 'POST') {
+        if (!state.ir) {
+          sendJson(res, 409, { ok: false, error: 'No valid workspace IR available' });
+          return;
+        }
+        try {
+          const body = (await readJsonBody(req)) as CreateEntryRequest;
+          const resWrite = await createEntryWriteback(targetDir, state.ir, body);
+          const latest = await refresh();
+          sendJson(res, 200, { ok: true, ...resWrite, state: latest });
+        } catch (err) {
+          sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : String(err) });
+        }
+        return;
+      }
+
+      if (pathname === '/api/save/card-meta' && req.method === 'POST') {
+        try {
+          const body = (await readJsonBody(req)) as SaveCardMetaRequest;
+          const resWrite = await saveCardMetaWriteback(targetDir, body);
+          const latest = await refresh();
+          sendJson(res, 200, { ok: true, ...resWrite, state: latest });
+        } catch (err) {
+          sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : String(err) });
+        }
+        return;
+      }
+
+      if (pathname === '/api/create/greeting' && req.method === 'POST') {
+        if (!state.ir) {
+          sendJson(res, 409, { ok: false, error: 'No valid workspace IR available' });
+          return;
+        }
+        try {
+          const body = (await readJsonBody(req)) as CreateGreetingRequest;
+          const resWrite = await createGreetingWriteback(
+            targetDir,
+            state.ir,
+            state.workspaceFiles.greetingFiles,
+            body,
+          );
+          const latest = await refresh();
+          sendJson(res, 200, { ok: true, ...resWrite, state: latest });
+        } catch (err) {
+          sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : String(err) });
+        }
+        return;
+      }
+
+      if (pathname === '/api/delete/entry' && req.method === 'POST') {
+        if (!state.ir) {
+          sendJson(res, 409, { ok: false, error: 'No valid workspace IR available' });
+          return;
+        }
+        try {
+          const body = (await readJsonBody(req)) as DeleteEntryRequest;
+          const resDel = await deleteEntryWriteback(targetDir, state.ir, body.uid);
+          const latest = await refresh();
+          sendJson(res, 200, { ok: true, ...resDel, state: latest });
+        } catch (err) {
+          sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : String(err) });
+        }
+        return;
+      }
+
+      if (pathname === '/api/create/adr' && req.method === 'POST') {
+        try {
+          const body = (await readJsonBody(req)) as CreateAdrRequest;
+          const resAdr = await createAdrWriteback(targetDir, body);
+          const latest = await refresh();
+          sendJson(res, 200, { ok: true, ...resAdr, state: latest });
+        } catch (err) {
+          sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : String(err) });
+        }
+        return;
+      }
+
+      if (pathname === '/api/create/agents-guide' && req.method === 'POST') {
+        try {
+          const resGuide = await createAgentsGuideWriteback(targetDir, state.ir);
+          const latest = await refresh();
+          sendJson(res, 200, { ok: true, ...resGuide, state: latest });
+        } catch (err) {
+          sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : String(err) });
+        }
+        return;
+      }
+
+      if (pathname === '/api/create/skills-doc' && req.method === 'POST') {
+        try {
+          const resSkill = await createSkillsDocWriteback(targetDir, state.ir);
+          const latest = await refresh();
+          sendJson(res, 200, { ok: true, ...resSkill, state: latest });
+        } catch (err) {
+          sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : String(err) });
+        }
+        return;
+      }
+
+      if (pathname === '/api/ai-context' && req.method === 'GET') {
+        const bundle = await buildAiContextBundle(
+          targetDir,
+          state.ir,
+          state.workspaceFiles.docs,
+        );
+        const resp: AiContextBundleResponse = {
+          revision: state.revision,
+          markdown: bundle.markdown,
+          includedFiles: bundle.includedFiles,
+        };
+        sendJson(res, 200, resp);
+        return;
+      }
+
+      // --- AI Provider Config (strictly machine-local ~/.tome/ai-config.json) ---
+      if (pathname === '/api/ai/config' && req.method === 'GET') {
+        const cfg = await loadAiStoredConfig();
+        sendJson(res, 200, toPublicAiConfig(cfg));
+        return;
+      }
+
+      if (pathname === '/api/ai/config' && req.method === 'POST') {
+        try {
+          const body = (await readJsonBody(req)) as AiConfigUpdateInput;
+          const pub = await saveAiConfig(body);
+          sendJson(res, 200, { ok: true, config: pub });
+        } catch (err) {
+          sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : String(err) });
+        }
+        return;
+      }
+
+      if (pathname === '/api/ai/test' && req.method === 'POST') {
+        try {
+          const cfg = await loadAiStoredConfig();
+          const result = await testAiConnection(cfg);
+          sendJson(res, 200, result);
+        } catch (err) {
+          sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : String(err) });
+        }
+        return;
+      }
+
+      if (pathname === '/api/ai/preview-diff' && req.method === 'POST') {
+        try {
+          const body = (await readJsonBody(req)) as { edits?: ProposedFileEdit[] };
+          const edits = Array.isArray(body.edits) ? body.edits : [];
+          const diffs = await computeDiffsForProposed(edits);
+          const loaded = await readStudioWorkspaceSnapshot(targetDir);
+          const dryRun = dryRunProposedEdits(loaded.snapshot, edits);
+          sendJson(res, 200, { diffs, dryRun });
+        } catch (err) {
+          sendJson(res, 400, { error: err instanceof Error ? err.message : String(err) });
+        }
+        return;
+      }
+
+      if (pathname === '/api/ai/chat' && req.method === 'POST') {
+        try {
+          const body = (await readJsonBody(req)) as AiChatRequest;
+          const cfg = await loadAiStoredConfig();
+          const bundle = await buildAiContextBundle(
+            targetDir,
+            state.ir,
+            state.workspaceFiles.docs,
+            {
+              includeAgents: body.includeAgents ?? true,
+              includeSkills: body.includeSkills ?? true,
+              includeAdrs: body.includeAdrs ?? true,
+              includeWorld: body.includeWorld ?? true,
+              activeFilePath: body.activeFilePath,
+            },
+          );
+          const systemPrompt = buildAuthoringSystemPrompt(bundle.markdown);
+          const completion = await callAiProvider(
+            cfg,
+            systemPrompt,
+            Array.isArray(body.messages) ? body.messages : [],
+          );
+
+          let diffs: FileDiffSummary[] = [];
+          let dryRun = null;
+          if (completion.proposedEdits.length > 0) {
+            diffs = await computeDiffsForProposed(completion.proposedEdits);
+            const loaded = await readStudioWorkspaceSnapshot(targetDir);
+            dryRun = dryRunProposedEdits(loaded.snapshot, completion.proposedEdits);
+          }
+
+          const resp: AiChatResponse = {
+            replyText: completion.replyText,
+            model: completion.model,
+            proposedEdits: completion.proposedEdits,
+            diffs,
+            dryRun,
+            contextFiles: bundle.includedFiles,
+          };
+          sendJson(res, 200, resp);
+        } catch (err) {
+          sendJson(res, 400, { error: err instanceof Error ? err.message : String(err) });
+        }
+        return;
+      }
+
+      if (pathname === '/api/ai/apply' && req.method === 'POST') {
+        try {
+          const body = (await readJsonBody(req)) as AiApplyRequest;
+          const edits = Array.isArray(body.edits) ? body.edits : [];
+          if (edits.length === 0) {
+            sendJson(res, 400, { ok: false, error: 'No edits selected to apply' });
+            return;
+          }
+          const diffs = await computeDiffsForProposed(edits);
+          const appliedPaths: string[] = [];
+          for (const edit of edits) {
+            const written = await writeWorkspaceTextFile(targetDir, edit.path, edit.content);
+            appliedPaths.push(written.path);
+          }
+          const changeRecord = pushChangeRecord(
+            'ai',
+            body.summary?.trim() || `AI 수정 적용 (${appliedPaths.join(', ')})`,
+            diffs,
+          );
+          const latest = await refresh();
+          const resp: AiApplyResponse = {
+            ok: true,
+            appliedPaths,
+            changeRecord,
+            state: latest,
+          };
+          sendJson(res, 200, resp);
+        } catch (err) {
+          sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : String(err) });
+        }
+        return;
+      }
+
+      if (pathname === '/api/changes' && req.method === 'GET') {
+        sendJson(res, 200, { changes: recentChanges });
+        return;
+      }
+
+      // --- Git Status, Diff, Log & Atomic Commit ---
+      if (pathname === '/api/git/status' && req.method === 'GET') {
+        const status = await getGitStatus(targetDir);
+        sendJson(res, 200, status);
+        return;
+      }
+
+      if (pathname === '/api/git/log' && req.method === 'GET') {
+        const limitParam = Number(reqUrl.searchParams.get('limit') ?? '30');
+        const log = await getGitLog(targetDir, Number.isFinite(limitParam) ? limitParam : 30);
+        sendJson(res, 200, log);
+        return;
+      }
+
+      if (pathname === '/api/git/commit' && req.method === 'GET') {
+        const hash = reqUrl.searchParams.get('hash') ?? '';
+        try {
+          const detail = await getGitCommitDetail(targetDir, hash);
+          sendJson(res, 200, detail);
+        } catch (err) {
+          sendJson(res, 400, { error: err instanceof Error ? err.message : String(err) });
+        }
+        return;
+      }
+
+      if (pathname === '/api/git/commit' && req.method === 'POST') {
+        try {
+          const body = (await readJsonBody(req)) as { files?: string[]; message?: string };
+          const result = await commitGitChanges(
+            targetDir,
+            Array.isArray(body.files) ? body.files : [],
+            body.message ?? '',
+          );
+          const status = await getGitStatus(targetDir);
+          sendJson(res, 200, { ok: true, commit: result, status });
+        } catch (err) {
+          sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : String(err) });
+        }
+        return;
+      }
+
+      // --- Multi-Project Workspace Registry & Hot-Switching ---
+      if (pathname === '/api/workspaces' && req.method === 'GET') {
+        const workspaces = await listWorkspaces(targetDir);
+        sendJson(res, 200, { current: targetDir, workspaces });
+        return;
+      }
+
+      if (pathname === '/api/workspaces/register' && req.method === 'POST') {
+        try {
+          const body = (await readJsonBody(req)) as { path?: string; name?: string };
+          if (!body.path || !existsSync(path.resolve(body.path))) {
+            sendJson(res, 400, { ok: false, error: `Directory "${body.path ?? ''}" does not exist` });
+            return;
+          }
+          await registerWorkspacePath(body.path, body.name);
+          const workspaces = await listWorkspaces(targetDir);
+          sendJson(res, 200, { ok: true, workspaces });
+        } catch (err) {
+          sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : String(err) });
+        }
+        return;
+      }
+
+      if (pathname === '/api/workspaces/switch' && req.method === 'POST') {
+        try {
+          const body = (await readJsonBody(req)) as { path?: string };
+          if (!body.path) {
+            sendJson(res, 400, { ok: false, error: 'Missing target path' });
+            return;
+          }
+          const nextState = await switchWorkspace(body.path);
+          const workspaces = await listWorkspaces(targetDir);
+          sendJson(res, 200, { ok: true, state: nextState, workspaces });
+        } catch (err) {
+          sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : String(err) });
+        }
+        return;
+      }
+
+      if (pathname === '/api/workspaces/remove' && req.method === 'POST') {
+        try {
+          const body = (await readJsonBody(req)) as { path?: string };
+          if (!body.path) {
+            sendJson(res, 400, { ok: false, error: 'Missing path' });
+            return;
+          }
+          await removeWorkspacePath(body.path);
+          const workspaces = await listWorkspaces(targetDir);
+          sendJson(res, 200, { ok: true, workspaces });
+        } catch (err) {
+          sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : String(err) });
+        }
+        return;
+      }
+
+      if (pathname === '/api/workspaces/init' && req.method === 'POST') {
+        try {
+          const body = (await readJsonBody(req)) as InitWorkspaceRequest;
+          const created = await initStarterWorkspace(body);
+          const nextState = await switchWorkspace(created.path);
+          const workspaces = await listWorkspaces(targetDir);
+          sendJson(res, 200, { ok: true, created, state: nextState, workspaces });
+        } catch (err) {
+          sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : String(err) });
+        }
+        return;
+      }
+
+      if (pathname === '/api/probe' && req.method === 'POST') {
+        if (!state.ir) {
+          sendJson(res, 409, { error: 'No valid workspace IR available for probe' });
+          return;
+        }
+        const body = (await readJsonBody(req)) as Partial<ProbeInput>;
+        const probe = probeBotIR(state.ir, {
+          messages: Array.isArray(body.messages) ? body.messages : [],
+          toggles: body.toggles ?? {},
+          variables: body.variables ?? {},
+          seed: typeof body.seed === 'number' ? body.seed : 0,
+          greetingIndex: body.greetingIndex,
+          userName: body.userName,
+          charName: body.charName,
+        });
+        const resp: StudioProbeResponse = {
+          revision: state.revision,
+          stale: state.stale,
+          probe,
+        };
+        sendJson(res, 200, resp);
+        return;
+      }
+
+      if (pathname === '/api/preview' && req.method === 'POST') {
+        if (!state.ir) {
+          sendJson(res, 409, { error: 'No valid workspace IR available for preview' });
+          return;
+        }
+        const body = (await readJsonBody(req)) as Partial<StudioPreviewRequest>;
+        const mergedToggles = {
+          ...buildDefaultToggleMap(state.ir.toggles),
+          ...(body.toggles ?? {}),
+        };
+        const regexRes = simulateRegexScripts(state.ir.regex, body.text ?? '', {
+          mode: body.mode ?? 'editdisplay',
+          toggles: mergedToggles,
+          variables: body.variables ?? {},
+          seed: typeof body.seed === 'number' ? body.seed : 0,
+          userName: body.userName,
+          charName: body.charName ?? state.ir.card.name,
+        });
+        const htmlRes = prepareRisuHtmlPreview(
+          regexRes.output,
+          state.ir.card.backgroundHTML,
+        );
+        const resp: StudioPreviewResponse = {
+          revision: state.revision,
+          stale: state.stale,
+          regex: regexRes,
+          html: htmlRes,
+        };
+        sendJson(res, 200, resp);
+        return;
+      }
+
+      if (pathname === '/api/build' && req.method === 'POST') {
+        // Revalidate current disk files before writing any artifact (§8 M2 refresh contract)
+        const latest = await refresh();
+        if (!latest.buildEnabled || latest.status !== 'valid') {
+          const outcome: StudioBuildOutcome = {
+            ok: false,
+            error: latest.operationalError ?? 'Build blocked by validation errors',
+            builtAt: new Date().toISOString(),
+            revision: latest.revision,
+          };
+          lastBuild = outcome;
+          state = { ...state, lastBuild };
+          broadcastState(state);
+          sendJson(res, 400, outcome);
+          return;
+        }
+
+        try {
+          const loaded = await readStudioWorkspaceSnapshot(targetDir);
+          const preManifest = parseManifest(loaded.snapshot.manifestRaw, 'bot.yaml');
+          if (preManifest.hasBlockingError || !preManifest.manifest) {
+            throw new Error('Manifest validation failed');
+          }
+          const ts = resolveStudioTimestamp(
+            targetDir,
+            preManifest.manifest.build?.timestamp,
+          );
+          const compiled = compileProject(loaded.snapshot, {
+            timestamp: ts.timestamp,
+            timestampWarning: ts.warning,
+          });
+          if (compiled.hasErrors || !compiled.artifacts) {
+            throw new Error('Validation failed during build');
+          }
+          const written = await publishStudioArtifacts(
+            outDir,
+            compiled.artifacts,
+            loaded.inputAbsolutePaths,
+          );
+          const outcome: StudioBuildOutcome = {
+            ok: true,
+            written,
+            warnings: compiled.diagnostics,
+            builtAt: new Date().toISOString(),
+            revision: latest.revision,
+          };
+          lastBuild = outcome;
+          state = { ...state, lastBuild };
+          broadcastState(state);
+          sendJson(res, 200, outcome);
+        } catch (err) {
+          const outcome: StudioBuildOutcome = {
+            ok: false,
+            error: err instanceof Error ? err.message : String(err),
+            builtAt: new Date().toISOString(),
+            revision: latest.revision,
+          };
+          lastBuild = outcome;
+          state = { ...state, lastBuild };
+          broadcastState(state);
+          sendJson(res, 500, outcome);
+        }
+        return;
+      }
+
+      // --- Static SPA serving ---
+      if (req.method === 'GET' && existsSync(webDistDir)) {
+        const cleanPath = pathname === '/' ? '/index.html' : pathname;
+        let filePath = path.resolve(webDistDir, `.${cleanPath}`);
+        if (!filePath.startsWith(webDistDir) || !existsSync(filePath)) {
+          filePath = path.join(webDistDir, 'index.html');
+        }
+        if (existsSync(filePath)) {
+          const ext = path.extname(filePath).toLowerCase();
+          const content = await readFile(filePath);
+          res.writeHead(200, {
+            'Content-Type': MIME_TYPES[ext] ?? 'application/octet-stream',
+          });
+          res.end(content);
+          return;
+        }
+      }
+
+      sendJson(res, 404, { error: 'Not Found' });
+    } catch (err) {
+      sendJson(res, 500, {
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+  });
+
+  const wss = new WebSocketServer({ noServer: true });
+  server.on('upgrade', (req, socket, head) => {
+    const reqUrl = new URL(req.url ?? '/', `http://${host}:${port}`);
+    if (reqUrl.pathname === '/ws') {
+      wss.handleUpgrade(req, socket, head, (ws) => {
+        clients.add(ws);
+        ws.on('close', () => clients.delete(ws));
+        const initMsg: StudioWsMessage = { type: 'state', payload: state };
+        ws.send(JSON.stringify(initMsg));
+      });
+    } else {
+      socket.destroy();
+    }
+  });
+
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(port, host, () => {
+      server.removeListener('error', reject);
+      resolve();
+    });
+  });
+
+  const addr = server.address();
+  const actualPort = typeof addr === 'object' && addr ? addr.port : port;
+
+  return {
+    url: `http://${host}:${actualPort}`,
+    wsUrl: `ws://${host}:${actualPort}/ws`,
+    port: actualPort,
+    host,
+    getState: () => state,
+    refresh,
+    close: async () => {
+      if (debounceTimer) clearTimeout(debounceTimer);
+      if (watcher) await watcher.close();
+      for (const ws of clients) ws.close();
+      clients.clear();
+      wss.close();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    },
+  };
+}

@@ -1,10 +1,10 @@
 # TOME — Typed Ontology & Markdown Engine
 
-**TOME**은 **Docs-as-Code(문서 기반 SSOT + Git 원자적 커밋 + AI 에이전트 협업)** 방식으로 RisuAI 봇·로어북·모듈을 제작하기 위한 범용 **컴파일러 · 검증기 · 로컬 웹 스튜디오**입니다.
+**TOME**은 **Docs-as-Code(문서 기반 SSOT + Git 원자적 커밋 + AI 에이전트 협업)** 방식으로 RisuAI 봇·로어북·모듈을 제작하기 위한 **빌드·검증 CLI + Git-native 봇 제작 IDE (로컬 웹 스튜디오)**입니다.
 
 > **Core Principle**: 앱 전용 DB를 두지 않습니다. **Git 저장소의 마크다운과 `bot.yaml`이 유일한 진실의 원천(SSOT)**이며, TOME은 이를 읽고 검증·시뮬레이션·시각화·패키징하는 계층입니다.
 
-**Project status:** Architecture draft. The CLI commands below describe planned behavior. The [M1 implementation contract](./docs/M1-CONTRACT.md) includes a complete sample project, command outcomes and acceptance cases.
+**Project status:** M1 Core + CLI (`check`, `explain`, `probe`, `build`) 및 **M2 Git-native 봇 제작 IDE (`tome studio`, 한국어 기본 + KO/EN 전환, 3단 작업대, 최소 diff 역기록, 관계 캔버스, SSOT/ADR/Skills 허브, AI API 채팅·Diff 승인, Git 히스토리·원자적 커밋, 다중 프로젝트 스위처)** 구현 완료. 모든 주요 설계 결정은 [`docs/adr/`](./docs/adr/README.md)에 기록되어 있습니다.
 
 ---
 
@@ -84,15 +84,21 @@ tome studio
 
 # 방법 2: TOME 개발 중 외부 봇 worktree를 지정해 실시간 테스트
 tome studio --target /path/to/bot-worktree
+
+# 방법 3: Docker 컨테이너 실행 (멀티아키텍처 amd64/arm64, 헤드리스 서버/NAS 권장)
+docker run --rm -p 4173:4173 \
+  -v /path/to/bot-repo:/workspace \
+  -v ~/.tome:/home/node/.tome \
+  ghcr.io/sallos725/tome:latest
 ```
 
 ---
 
 ## 로드맵
 
-- [ ] **M1 — Core + CLI (afterglow 재현)**: `bot.yaml` 선언형 규칙 엔진(레거시 `heading-blocks` + frontmatter), 출처 추적(`tome explain`), 린터(`--json`), `tome probe`, V3 `.json`·`lorebook_export.json`·정규식 export, afterglow 구조적 동등성 검증
+- [x] **M1 — Core + CLI (afterglow 재현)**: `bot.yaml` 선언형 규칙 엔진(레거시 `heading-blocks` + frontmatter), 출처 추적(`tome explain`), 린터(`--json`), `tome probe`, V3 `.json`·`lorebook_export.json`·정규식 export, afterglow `4555357` 구조적 동등성 검증 통과
 - [ ] **M1.5 — 패키징**: `.risum` 인코더(rpack 치환표 확보 후) → `.charx`(에셋 포함)
-- [ ] **M2 — Local Web Studio MVP (읽기 전용)**: 파일 워처(WS), Health & Build 대시보드, Live Lab(키워드 발동 시뮬레이터 + HUD/CSS 프리뷰), Provenance 패널
-- [ ] **M3 — 군상극 워크플로우 & 확장**: Roster 매트릭스·관계망 그래프, `world/`↔`bot/` 정합성 뷰, `kind: module`, `tome init` 스캐폴딩, Orca 워크트리 전환기
+- [x] **M2 — Git-native 봇 제작 IDE (`tome studio`)**: 3단 제작 작업대(탐색기·편집기·상시 Live HUD/프로브 독), 최소 diff 역기록(카드 메타·로어북·퍼메·정규식 폼·CSS·토글), 드래그/줌 관계 캔버스, SSOT/ADR/Skills 거버넌스 허브, AI API 채팅·Diff 승인(키 로컬 격리 `~/.tome/`), Git 워킹트리 Diff·히스토리·원자적 커밋, 다중 프로젝트 스위처, 한국어 기본(`KO/EN`) i18n, CI + 멀티아키텍처 Docker ([ADR-0006](./docs/adr/0006-studio-authoring-ide-and-minimal-diff-writeback.md) ~ [ADR-0009](./docs/adr/0009-git-panel-workspace-registry-and-ci-container.md))
+- [ ] **M3 — 군상극 워크플로우 & 확장**: `world/`↔`bot/` 정합성 자동 감사 뷰, `kind: module` (`.module.charx` / `.risum` 패키징), `tome init` CLI 스캐폴딩, Tauri 데스크톱 앱 번들(수요 확정 시)
 
 상세 범위와 근거는 [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md) §9를 참고하세요.

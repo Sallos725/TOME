@@ -40,7 +40,7 @@ Git에 있는 Markdown·YAML·CSS 소스를 RisuAI 산출물(V3 카드 `.json`, 
 
 ### 0.3 비목표 (v0.2)
 
-- **Studio의 역방향 쓰기**(UI에서 편집해 파일에 저장). v0.2 Studio는 읽기 전용입니다. AGENTS.md 가드레일 1번의 조건(최소 diff, 서식 보존)을 만족하는 설계는 별도 문서에서 다룹니다.
+- **Studio의 역방향 쓰기**: 초기 v0.2 초안에서는 보류했으나, [ADR-0006](./adr/0006-studio-authoring-ide-and-minimal-diff-writeback.md)을 통해 `AGENTS.md` 가드레일 #1(최소 diff, 서식·형제 블록 보존, 경로 격리)을 만족하는 최소 diff 역기록을 정식 채택했습니다.
 - **LLM 호출과 채팅 실행.** TOME은 채팅 클라이언트가 아닙니다.
 - **CBS 전체 해석과 Lua·V2 트리거 실행.** 지원하는 부분집합은 §7.2에 있습니다.
 - **프리셋(프롬프트 템플릿) 정규식과 프리셋 토글 시뮬레이션.** 선택 입력으로 받을 수 있는 확장 지점만 둡니다.
@@ -684,14 +684,14 @@ The `sources` selector matches source IDs. This selects individual NPC files and
 
 ---
 
-## 8. Local Web Studio (`tome studio`)
+## 8. Local Web Studio — Git-native 봇 제작 IDE (`tome studio`)
 
-화면 구성은 다음 네 개이고, **v0.2에서는 읽기 전용**입니다.
+[ADR-0004](./adr/0004-studio-frontend-stack-and-revision-sync.md)·[ADR-0005](./adr/0005-risuai-live-lab-regex-and-css-sandbox.md)·[ADR-0006](./adr/0006-studio-authoring-ide-and-minimal-diff-writeback.md)에 따라 Studio는 **한국어 기본(`KO/EN` 전환) · 3단 제작 IDE**로 구성됩니다.
 
-1. **Health & Build**: 진단 목록과 필터, 토큰 예산, 빌드 버튼
-2. **Live Lab**: 샘플 텍스트로 키워드 발동 확인, insertorder, HUD·CSS 미리보기
-3. **Roster & Web**: 세력별 매트릭스와 관계 그래프
-4. **Docs Sync**: `world/` 바이블과 `bot/` 엔트리 커버리지, Git diff
+1. **좌측 봇 탐색기**: 카드 개요(메타 직접 편집), 메인 설명, 제작자 노트(HTML 프리뷰), 퍼스트 메시지(`+` 추가), 폴더별 로어북 트리(`+ 새 로어북`), 토글, 정규식 스크립트(폼/YAML 듀얼 편집기), 스타일 CSS, 군상극·관계 캔버스
+2. **중앙 작업대**: 최소 diff 역기록(`Ctrl+S`)을 지원하는 에디터 + 원문(`body`)/결과(`emitted`) 비교 + Provenance 패널 + 드래그/줌 가능한 SVG 관계 캔버스
+3. **우측 상시 Live 프리뷰 독** (`ON/OFF` 토글): RisuAI `.chattext` + `x-risu-` 샌드박스 HUD·CSS 프리뷰 & 키워드 발동 프로브
+4. **하단 접이식 문제·예산·빌드 드로어**: 진단 필터, 시나리오별 상시 토큰 예산, 수동 빌드 로그
 
  UI 불변식(스크롤 복원, 입력 포커스 유지, 명시적 ON/OFF, 전체 선택, 긴 화면 빠른 이동)은 `AGENTS.md`를 따릅니다. 다음 두 가지를 추가합니다.
 
