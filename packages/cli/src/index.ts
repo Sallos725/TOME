@@ -11,6 +11,7 @@ import {
   type Provenance,
 } from '@tome/core';
 import { publishArtifactsAtomically } from './publish.js';
+import { runMcpStdioServer } from './mcp.js';
 import {
   loadWorkspaceSnapshot,
   OperationalError,
@@ -116,6 +117,7 @@ function printUsage(stdout: (s: string) => void): void {
       '  tome probe (<message> | --input <file>) [--seed <int>] [--target <dir>]',
       '  tome build [--out <dir>] [--charx] [--module-charx] [--risum] [--target <dir>]',
       '  tome studio [--port <port>] [--host <host>] [--out <dir>] [--target <dir>]',
+      '  tome mcp [--target <dir>]',
       '',
     ].join('\n'),
   );
@@ -435,6 +437,16 @@ export async function runCli(argv: string[], io?: Partial<CliIo>): Promise<numbe
         return 0;
       }
 
+      case 'mcp': {
+        if (parsed.positionals.length > 0) {
+          throw new OperationalError(
+            `Unexpected arguments for "mcp": ${parsed.positionals.join(' ')}`,
+          );
+        }
+        await runMcpStdioServer(targetDir, TOME_CLI_VERSION);
+        return 0;
+      }
+
       default:
         throw new OperationalError(`Unknown command "${parsed.command}"`);
     }
@@ -450,3 +462,4 @@ export async function runCli(argv: string[], io?: Partial<CliIo>): Promise<numbe
 
 export { loadWorkspaceSnapshot, OperationalError, resolveBuildTimestamp } from './workspace.js';
 export { publishArtifactsAtomically } from './publish.js';
+export { createMcpHandler, runMcpStdioServer } from './mcp.js';
