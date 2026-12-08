@@ -1,0 +1,22 @@
+{
+  "name": "@tome/cli",
+  "version": "0.1.0",
+  "type": "module",
+  "bin": {
+    "tome": "./dist/bin.js"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@tome/core": "workspace:*",
+    "fast-glob": "^3.3.3"
+  }
+}
