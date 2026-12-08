@@ -17,6 +17,8 @@
 > - **[제안]** 작성자가 정했고, 사용자 검토를 기다립니다.
 > - **[미확인]** 근거를 확보해야 합니다.
 
+The [M1 implementation contract](./M1-CONTRACT.md) specifies workspace inputs, command outcomes and acceptance cases. Its design choices are proposals for review.
+
 ---
 
 ## 0. 목적과 범위
@@ -79,7 +81,8 @@ flowchart LR
         UI["@tome/studio\nHTTP/WS + SPA (read-only)"]
     end
 
-    M & SRC & A --> L --> R --> T --> IR
+    M & SRC & A --> IO["CLI / Studio workspace reader"]
+    IO -->|Input snapshot| L --> R --> T --> IR
     IR --> V & S & E
     V & S & E --> CLI & UI
 ```
@@ -88,7 +91,7 @@ flowchart LR
 
 | 단계 | 입력 → 출력 | 책임 |
 |------|-------------|------|
-| **Load** | 파일 → `RawBlock[]` | 형식 리더(§2.3)가 파일을 블록 단위로 쪼갭니다. 각 블록은 `title`, `meta`(문자열 맵), `body`, `span`(file, line 범위)을 가집니다. 의미 해석은 하지 않습니다. |
+| **Load** | 파일 → `RawBlock[]` | Readers (§2.3) split input into blocks with a title, typed frontmatter or legacy metadata, body and file spans. Field resolution follows in the next stage. |
 | **Resolve** | `RawBlock` → `EntryDraft` | 소스 규칙(§2.4)을 적용해 폴더, 제목, 키, order 같은 필드를 확정합니다. 필드마다 **출처(provenance)**를 기록합니다. |
 | **Transform** | `EntryDraft` → `EntryIR` | 토글 래핑(§2.6) 같은 본문 변환을 적용하고, `body`(원문)와 `emitted`(최종 content)를 함께 보관합니다. 둘 사이의 줄 매핑(source map)도 함께 둡니다. |
 | **Lint / Simulate / Emit** | `BotIR` → 진단·결과·파일 | 모든 소비자는 IR만 봅니다. 파일을 다시 읽지 않습니다. |
@@ -123,6 +126,7 @@ passthrough: { ... }  # §2.10 TOME이 모델링하지 않는 필드
 ssot:        { ... }  # §6.3
 lint:        { ... }  # §6.2
 build:       { ... }  # §5.4
+budget:      { ... }  # §7.3
 outputs:     { ... }  # §5
 ```
 
@@ -146,9 +150,9 @@ card:
   creatorNotes: { file: bot/Creator_Notes.html }
   toggles: { file: bot/Toggles.md, fence: risutoggle }   # fence 생략 시 파일 전체
   style:   { files: [bot/Style.css], minify: afterglow-compat }   # §2.11
-  defaultVariables: { file: bot/default_variables.txt }  # 형식: name=value (콜론 불가)
+  # defaultVariables: { file: bot/default_variables.txt }  # optional name=value input
   systemPrompt:           { file: ... }   # 선택. 없으면 ""
-  postHistoryInstructions:{ file: ... }   # 선택 (글로벌노트)
+  postHistoryInstructions: { file: ... }   # 선택 (글로벌노트)
   personality: ...
   scenario: ...
   exampleMessages: ...                    # → mes_example
@@ -165,7 +169,7 @@ card:
 | `heading-blocks` | `##`/`###` 제목, 바로 다음 줄의 `<!-- meta -->`, `` ```markdown `` 펜스 묶음 | afterglow 레거시 문법입니다. 정확한 문법은 §2.3.1에 있습니다. |
 | `whole-file` | 파일 1개 = 블록 1개 | `meta` = {} 입니다. `body` = 파일 전체에서 `stripPattern`(선택)을 제거한 뒤 trim한 결과입니다. |
 
-#### 2.3.1 `heading-blocks` 문법 (afterglow 호환, 정규식 `build_risu.sh:40`과 동치)
+#### 2.3.1 `heading-blocks` grammar (afterglow compatibility)
 
 ```
 ^#{2,3}[ \t]+<title>\r?\n
@@ -175,6 +179,7 @@ card:
 ```
 
 - `<meta>`는 `|`로 나눈 뒤 각 조각을 **첫 `:` 또는 `=`**에서 key와 value로 자릅니다. key는 trim한 뒤 소문자로 바꿉니다. 구분자가 없는 조각(예: `Always Active`)은 `meta[key] = ""`로 둡니다. 이 경우 진단은 `SRC-003`입니다.
+- Consume a complete fence before scanning for another heading. A heading inside a consumed body is content. Trim the captured legacy body as the shell builder does, retaining its original file lines for diagnostics. After alias expansion, map the lowercase spelling of each built-in metadata key to its canonical field (e.g. `alwaysactive` to `alwaysActive`).
 - 리더 옵션 `metaAliases: { "trigger keys": keys }`로 key 이름을 정규화합니다.
 - **누락 감지**: 제목 줄(`^#{2,3} `)은 있는데 위 문법에 맞지 않는 경우는 `SRC-001`(블록 형식 불일치)로 보고합니다. 단, 소스별 `ignoreHeadings` 정규식에 맞는 제목은 의도적인 묶음 제목으로 보고 무시합니다(예: `^\[EVT-\d+ ~`).
 
@@ -425,7 +430,7 @@ afterglow 소스는 바꾸지 않습니다. 다만 **현재 셸 스크립트 안
 ```ts
 type SourceSpan = { file: string; startLine: number; endLine: number };
 type Provenance = {
-  layer: 'folderDefaults' | 'sourceDefaults' | 'ruleDefaults' | 'meta' | 'sourceForce' | 'ruleForce' | 'reader' | 'transform';
+  layer: 'builtin' | 'folderDefaults' | 'sourceDefaults' | 'ruleDefaults' | 'meta' | 'sourceForce' | 'ruleForce' | 'reader' | 'transform';
   sourceId?: string; ruleIndex?: number; span?: SourceSpan;
 };
 
@@ -453,10 +458,12 @@ interface EntryIR {
   toggle?: string; links: string[]; meta: Record<string, unknown>;
   body: string;                             // 원문 (데코레이터 포함)
   emitted: string;                          // 변환 후 최종 content
-  sourceMap: { emittedStart: number; emittedEnd: number; bodyStart: number | null }[];
+  sourceMap: { emittedStart: number; emittedEnd: number; bodyStart: number | null;
+               generatedBy?: SourceSpan[] }[]; // wrapper declarations in emission order
                                             // emitted 줄 구간 → body 줄 (래퍼 줄은 null)
   decorators: { name: string; args: string[]; fallback: boolean; line: number }[];
-  origin: SourceSpan;
+  origin: SourceSpan;                       // entire block in the source file
+  bodyLines: number[];                      // original file line for each retained body line
   provenance: Partial<Record<keyof EntryIR, Provenance>>;
   lintIgnore: string[];
 }
@@ -473,8 +480,9 @@ interface ToggleDef {
   - frontmatter에 `id`가 있으면 그 값을 씁니다.
   - 없으면 형식별로 파생합니다.
     - `frontmatter`, `whole-file`: 파일명에서 확장자를 뺀 값
-    - `heading-blocks`: `<sourceId>:<블록 인덱스>`
+    - `heading-blocks` uses the block UID below. Two files in one glob can both contain block zero.
     - 규칙에서 `id: { fromTitle: '<정규식 캡처1>' }`로 덮어쓸 수 있습니다.
+  - Source IDs must be unique in a manifest. The block UID is `<sourceId>:<path>:<index>`. Apply URI component encoding to the source ID and to each component of the manifest-relative path, preserving path separators. The decimal index starts at zero in each file and counts successfully parsed blocks before rule matching. Moving a file or inserting a block can change this fallback ID. Use a declared ID or a unique title capture for durable links.
   - 중복되면 `MAN-003` 에러입니다.
   - `links`, `tome explain <id|title>`, Roster는 모두 `id`를 기준으로 합니다.
 
@@ -487,7 +495,9 @@ interface ToggleDef {
 | IR | V3 카드 `character_book.entries[]` | Risu 내부 `loreBook` (`lorebook_export.json`, `.risum`) |
 |----|------------------------------------|----------------------------------------------------------|
 | keys | `keys: string[]` | `key: "a,b"` (CSV) |
-| secondaryKeys | `secondary_keys`, 비어 있으면 **생략** (afterglow 호환) | `secondkey: ""` |
+| emitted | `content` | `content` |
+| selective | `selective` | `selective` |
+| secondaryKeys | `secondary_keys`, 비어 있으면 **생략** (afterglow 호환) | `secondkey: secondaryKeys.join(",")` (empty list gives `""`) |
 | order | `insertion_order` | `insertorder` |
 | alwaysActive | `constant` | `alwaysActive` |
 | title | `name`, `comment` (같은 값) | `comment` |
@@ -525,7 +535,7 @@ u8 0x6F | u8 0x00 | u32 LE len | payload(len) | (u8 0x01 | u32 LE len | asset)* 
   - `epoch`: `SOURCE_DATE_EPOCH`
   - `fixed:<unix>`
   - `now`: 비결정적. 경고를 냅니다.
-- JSON 직렬화 규칙: 키 순서는 §5.1 표의 순서로 고정합니다. 2칸 들여쓰기, 비ASCII 문자 이스케이프 없음, 끝 줄바꿈 없음.
+- JSON serialization uses a fixed emitter field order for modeled objects. Sort keys recursively by Unicode code point inside passthrough objects and preserve array order. Use UTF-8, two-space indentation, LF line endings, literal non-ASCII characters and no final newline.
 - UUID가 필요하면 v5(`id`, 경로)로 만듭니다. 난수는 쓰지 않습니다.
 
 ---
@@ -580,16 +590,16 @@ u8 0x6F | u8 0x00 | u32 LE len | payload(len) | (u8 0x01 | u32 LE len | asset)* 
 interface Diagnostic {
   code: string; severity: 'error' | 'warn' | 'info';
   message: string; file: string; line: number; column?: number;
-  entryUid?: string; provenance?: Provenance; hint?: string;
+  entryUid?: string; provenance?: Provenance; hint?: string; related?: SourceSpan[];
 }
 ```
 
 - `bot.yaml`의 `lint.rules: { KEY-003: off, TOG-002: error }`로 심각도를 오버라이드합니다.
 - 엔트리 단위로는 frontmatter나 메타의 `lintIgnore`를 씁니다.
 - **본문 안 억제 주석은 지원하지 않습니다.** HTML 주석도 CBS로 파싱되어 프롬프트에 그대로 들어가기 때문입니다.
-- CLI 출력은 사람용(기본)과 `--json`(진단 배열 + 요약) 두 가지입니다.
+- The CLI prints human-readable diagnostics by default. The M1 contract defines the `check --json` envelope.
 - 종료 코드: 0 = 에러 없음, 1 = 에러 있음, 2 = 실행 실패(매니페스트 로드 불가 등).
-- **빌드 차단** [제안]: `tome build`는 먼저 `tome check`와 같은 검사를 돌립니다. **Error가 하나라도 있으면 산출물을 하나도 쓰지 않고** 종료 코드 1로 끝납니다. 엔트리 일부만 빼고 내보내는 부분 빌드는 없습니다(안티목표: 조용한 누락). 급할 때는 `lint.rules`로 해당 규칙의 심각도를 명시적으로 낮춥니다.
+- Build runs the same validation as check. An error blocks every output. Policy rules can be tuned in `lint.rules` or `lintIgnore`. Failures that prevent a valid manifest, unique identity, complete input or well-typed IR always block emission. See [M1 failure cases](./M1-CONTRACT.md#command-outcomes).
 
 ### 6.3 `ssot` — 교차 정합성 (일반화) [제안]
 
@@ -597,7 +607,7 @@ interface Diagnostic {
 ssot:
   registries:
     - id: npc
-      members: { folders: [npcs, under_npcs], key: toggle }   # 엔트리 집합 → 각 엔트리의 toggle 값
+      members: { sources: [npcs], key: toggle }   # 엔트리 집합 → 각 엔트리의 toggle 값
       mustEqual:                                              # 세 집합이 서로 같아야 함 (양방향)
         - toggles: { group: "Wave 1 NPC 개별 설정", types: [select] }   # 토글 그룹 안의 select 토글만 (caption 제외)
         - file: bot/lorebook/NPC_List.md
@@ -605,7 +615,7 @@ ssot:
   # 토글 선택자: group(그룹 이름) | pattern(키 정규식) | list(명시 목록) | types(토글 타입) — 여러 개면 AND
   # mustEqual: 집합 동일성. 한쪽에만 있는 항목마다 SSOT-001을 냅니다 (NPC 추가 체크리스트 4단계를 기계화)
   requiredSections:
-    appliesTo: { folders: [npcs, under_npcs] }
+    appliesTo: { sources: [npcs] }
     heading: '^#{3,4}\s+(.+)$'
     sections:
       - "Appearance & Presence"
@@ -613,6 +623,8 @@ ssot:
       - "Background"
       # ...
 ```
+
+The `sources` selector matches source IDs. This selects individual NPC files and leaves the summary entry in the same folder outside both checks. Each selected member must supply the registry key. Report its absence at the member origin.
 
 ---
 
@@ -652,8 +664,8 @@ ssot:
 
 - 실행 순서: (선택) 프리셋 → 캐릭터 → 모듈. `<order N>`이 하나라도 있으면 큰 순서대로 다시 정렬합니다.
 - 플래그 정리 (`risuai-modules` §5.2 기준):
-  - `ableFlag`가 false면 `g`를 씁니다.
-  - `<…>` 태그를 제거한 뒤 `dgimsuvy` 이외 문자는 버립니다.
+  - Start with `g` when `ableFlag` is false or the flag string is absent or empty.
+  - Remove `<…>` tags, keep only `dgimsuvy` and remove duplicate flags in first-seen order.
   - 비어 있으면 `u`를 씁니다.
 - OUT 처리:
   - `$n`은 줄바꿈으로 바꿉니다. `{{data}}`는 별칭이 아닙니다.
@@ -686,7 +698,9 @@ ssot:
 - **Provenance 패널**: 엔트리를 클릭하면 `tome explain`과 같은 출처 정보를 보여줍니다.
 - **원문/결과 토글**: `body`와 `emitted`를 나란히 보여줍니다.
 
-Orca 연동(Workspace Switcher, `orca worktree list --json`)은 v0.1과 같습니다.
+**M2 refresh contract [proposal].** The server owns file enumeration and gives Core one input snapshot per refresh. Watch the manifest and source directories so that creation, deletion and rename can change glob membership. Exclude generated outputs. Publish diagnostics and IR with one increasing revision per workspace. Discard a slow refresh if a newer revision has already been requested. On invalid input, show the current diagnostics, mark any previous preview stale and disable Build until validation succeeds. On WebSocket reconnect, fetch the current snapshot. A manual Build revalidates the current files and writes only generated artifacts.
+
+**M2 acceptance.** Rename a source while the filter has focus, introduce a manifest error, repair it, then reconnect. Check that the final entry list matches CLI results, the filter retains focus, both scroll positions are restored and the stale indicator clears. M3 adds the Orca workspace switcher and the Roster and Docs Sync views.
 
 ---
 
@@ -696,7 +710,7 @@ Orca 연동(Workspace Switcher, `orca worktree list --json`)은 v0.1과 같습�
 
 1. pnpm 모노레포 구성(`packages/core`, `packages/cli`)과 테스트·린트·타입 검사
 2. `bot.yaml` 스키마(Zod), 형식 리더 3종, 규칙 엔진과 출처 기록, `toggleWrap`, `style.minify`
-3. IR, `tome explain <title|uid>`
+3. IR, `tome explain <id|title>`
 4. 린트 §6.1 전체, `--json`
 5. `tome probe` (§7.1, §7.2)
 6. 에미터: V3 카드 `.json`, `lorebook_export.json`, 정규식 export
@@ -723,10 +737,10 @@ Roster & Web, Docs Sync, `kind: module` 완성, `tome init`, Orca 워크트리 �
 
 afterglow 콘텐츠는 TOME 저장소에 **복사하지 않습니다**(`fixtures/`는 합성 데이터만). 검증은 afterglow 워크트리를 대상으로 실행합니다.
 
-1. `bash bot/build_risu.sh`를 실행하고, 산출물을 임시 디렉토리로 옮깁니다(원본 `dist/`는 보존).
-2. `tome build --target <worktree> --out <tmp2>`를 실행합니다.
-3. 두 결과의 JSON을 파싱하고 `creation_date`, `modification_date`를 제거합니다. 그다음 **객체 키 순서는 무시하고 배열 순서는 존중하는 깊은 비교**를 합니다. 대상은 카드와 `lorebook_export.json` 두 파일입니다.
-4. 차이가 0이어야 합니다. 참고로 현재 기준값은 엔트리 55개(폴더 7, 슬롯 3, SYS 4, WLD·DEEP 4, FAC·LOC 7, NPC_List 1, NPC 16, EVT 13), 스크립트 3개, 토글 문자열, `backgroundHTML`입니다.
+1. Record the afterglow revision and stage the same input bytes for both builds outside the source worktree. For a committed baseline, extract the revision into a temporary directory and run `bash bot/build_risu.sh` there. The script always writes beside its own `bot/` directory. Include the matching §3 manifest and extracted script/notes files for TOME.
+2. Run `tome build --target <staged-root> --out <separate-temp-dir>` with a fixed timestamp in the staged manifest (an archive has no Git metadata).
+3. Compare parsed card and lorebook JSON recursively. Ignore only `/data/creation_date` and `/data/modification_date` on the card. Object member order is immaterial. Array order, missing versus null fields, and string whitespace are significant. Compare the standalone regex export to `{"type":"regex","data": <legacy card's data.extensions.risuai.customScripts>}`.
+4. Require zero differences and report the artifact and JSON Pointer of each mismatch. At afterglow `4555357` the legacy build produced 55 entries including 7 folders, and 3 embedded scripts. Counts help diagnose drift. Only the full comparison passes this gate.
 5. 이 절차는 `tome` 저장소의 스크립트(`scripts/verify-afterglow.*`)로 두고, 경로는 인자로 받습니다. 경로를 하드코딩하지 않습니다.
 6. 이 스크립트는 §3의 병행기 동안만 쓰는 **임시 도구**입니다. 은퇴 후에는 기준 스냅샷과 비교하는 회귀 테스트로 바꿉니다. 이렇게 하면 CI에서 계속 관리해야 하는 이중 소스 비교 작업이 생기지 않습니다.
 

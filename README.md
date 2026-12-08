@@ -4,6 +4,8 @@
 
 > **Core Principle**: 앱 전용 DB를 두지 않습니다. **Git 저장소의 마크다운과 `bot.yaml`이 유일한 진실의 원천(SSOT)**이며, TOME은 이를 읽고 검증·시뮬레이션·시각화·패키징하는 계층입니다.
 
+**Project status:** Architecture draft. The CLI commands below describe planned behavior. The [M1 implementation contract](./docs/M1-CONTRACT.md) includes a complete sample project, command outcomes and acceptance cases.
+
 ---
 
 ## 왜 TOME인가?
@@ -40,7 +42,10 @@ flowchart TD
         RISUM["RisuAI Module (.risum)"]
     end
 
-    SSOT -->|"Read & File Watch"| CORE
+    SSOT -->|"Read files"| CLI
+    SSOT -->|"Read & watch"| WEB
+    CLI -->|"Input snapshot"| CORE
+    WEB -->|"Input snapshot"| CORE
     CORE --> CLI
     CORE --> WEB
     CLI --> OUT
@@ -72,13 +77,13 @@ TOME은 프로젝트 경로를 하드코딩하지 않습니다. 전역 링크(`n
 
 ```bash
 # 방법 1: 봇 worktree 내부에서 실행 (현재 디렉토리의 bot.yaml 자동 인식)
-cd /home/grantkim725/orca/workspaces/afterglow/arapaima
+cd /path/to/bot-worktree
 tome check
 tome build
 tome studio
 
 # 방법 2: TOME 개발 중 외부 봇 worktree를 지정해 실시간 테스트
-tome studio --target /home/grantkim725/orca/workspaces/afterglow/arapaima
+tome studio --target /path/to/bot-worktree
 ```
 
 ---
