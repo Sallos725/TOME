@@ -1,3 +1,4 @@
+import { strToU8, zipSync } from 'fflate';
 import { describe, expect, it } from 'vitest';
 import {
   compileProject,
@@ -7,6 +8,7 @@ import {
   deterministicUuidV5,
   encodeRPack,
   encodeRisum,
+  importRisuPackageToFiles,
   inspectCharx,
   readZipEntries,
 } from '../src/index.js';
@@ -229,5 +231,74 @@ Use {{img::Daniel angry}} when Daniel is angry.
     expect(decodedRisum.module.assets).toEqual([['Daniel angry', '', 'webp']]);
     expect(decodedRisum.assets).toHaveLength(1);
     expect(decodedRisum.assets[0]).toEqual(FAKE_WEBP);
+  });
+
+  it('reads and imports DEFLATE (method 8) Korean .charx archives emitted by RisuAI/fflate', () => {
+    const cardJson = JSON.stringify({
+      spec: 'chara_card_v3',
+      spec_version: '3.0',
+      data: {
+        name: '테스트 카드',
+        description: '한국어 설명 테스트',
+        first_mes: '안녕하세요, {{user}}.',
+        alternate_greetings: [],
+        tags: ['한국어', '테스트'],
+        assets: [
+          {
+            type: 'icon',
+            uri: 'embeded://assets/icon/image/main.png',
+            name: 'main',
+            ext: 'png',
+          },
+        ],
+        character_book: {
+          entries: [
+            {
+              keys: ['테스트'],
+              content: '@@depth 0\n핵심 설정 본문입니다.',
+              enabled: true,
+              insertion_order: 500,
+              constant: false,
+              comment: '테스트 프로필',
+            },
+          ],
+        },
+        extensions: { risuai: {} },
+      },
+    });
+
+    for (const level of [0, 6] as const) {
+      const zipped = zipSync(
+        {
+          'card.json': [strToU8(cardJson), { level }],
+          'assets/icon/image/main.png': [FAKE_PNG, { level }],
+        },
+        { level },
+      );
+
+      const entries = readZipEntries(zipped);
+      expect(entries.get('card.json')?.compressionMethod).toBe(level === 0 ? 0 : 8);
+
+      const inspected = inspectCharx(zipped);
+      expect((inspected.card.data as Record<string, unknown>).name).toBe('테스트 카드');
+
+      const imported = importRisuPackageToFiles({
+        filename: '테스트카드.charx',
+        bytes: zipped,
+      });
+      expect(imported.kind).toBe('card');
+      expect(imported.name).toBe('테스트 카드');
+      expect(imported.summary.entries).toBe(1);
+      expect(imported.summary.greetings).toBe(1);
+      expect(imported.summary.assets).toBe(1);
+
+      const check = compileProject({
+        manifestPath: 'bot.yaml',
+        manifestRaw: imported.textFiles['bot.yaml']!,
+        files: imported.textFiles,
+        binaryFiles: imported.binaryFiles,
+      });
+      expect(check.hasErrors).toBe(false);
+    }
   });
 });
