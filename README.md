@@ -1,10 +1,10 @@
 # TOME — Typed Ontology & Markdown Engine
 
-**TOME**은 **Docs-as-Code(문서 기반 SSOT + Git 원자적 커밋 + AI 에이전트 협업)** 방식으로 RisuAI 봇·로어북·모듈을 제작하기 위한 범용 **컴파일러 · 검증기 · 로컬 웹 스튜디오**입니다.
+**TOME**은 **Docs-as-Code(문서 기반 SSOT + Git 원자적 커밋 + AI 에이전트 협업)** 방식으로 RisuAI 봇·로어북·모듈을 제작하기 위한 **빌드·검증 CLI + Git-native 봇 제작 IDE (로컬 웹 스튜디오)**입니다.
 
 > **Core Principle**: 앱 전용 DB를 두지 않습니다. **Git 저장소의 마크다운과 `bot.yaml`이 유일한 진실의 원천(SSOT)**이며, TOME은 이를 읽고 검증·시뮬레이션·시각화·패키징하는 계층입니다.
 
-**Project status:** M1 Core + CLI (`check`, `explain`, `probe`, `build`) & **M2 Local Web Studio MVP (`tome studio`, React + Vite)** implemented, with [M1 contract](./docs/M1-CONTRACT.md) acceptance tests, M2 refresh-contract tests, and afterglow `4555357` parity verified. Architectural decisions are recorded in [`docs/adr/`](./docs/adr/README.md).
+**Project status:** M1 Core + CLI (`check`, `explain`, `probe`, `build`) 및 **M2 Git-native 봇 제작 IDE (`tome studio`, 한국어 기본 + KO/EN 전환, 3단 작업대, 최소 diff 역기록, 인터랙티브 관계 캔버스, Live HUD/프로브 독)** 구현 완료. 모든 주요 설계 결정은 [`docs/adr/`](./docs/adr/README.md)에 기록되어 있습니다.
 
 ---
 
@@ -92,7 +92,7 @@ tome studio --target /path/to/bot-worktree
 
 - [x] **M1 — Core + CLI (afterglow 재현)**: `bot.yaml` 선언형 규칙 엔진(레거시 `heading-blocks` + frontmatter), 출처 추적(`tome explain`), 린터(`--json`), `tome probe`, V3 `.json`·`lorebook_export.json`·정규식 export, afterglow `4555357` 구조적 동등성 검증 통과
 - [ ] **M1.5 — 패키징**: `.risum` 인코더(rpack 치환표 확보 후) → `.charx`(에셋 포함)
-- [x] **M2 — Local Web Studio MVP (읽기 전용)**: 파일 워처(WS + 리비전 동기화), Health & Build 대시보드, Live Lab(키워드 발동 시뮬레이터 + 정규식/HUD·CSS 샌드박스 프리뷰), Provenance 패널 및 `body`/`emitted` 비교
+- [x] **M2 — Git-native 봇 제작 IDE (`tome studio`)**: 3단 제작 작업대(탐색기·편집기·상시 Live HUD/프로브 독), 최소 diff 역기록(카드 메타·로어북·퍼메·정규식 폼·CSS·토글), 드래그/줌 관계 캔버스, 한국어 기본(`KO/EN`) i18n, WS 리비전 핫리로드 ([ADR-0006](./docs/adr/0006-studio-authoring-ide-and-minimal-diff-writeback.md))
 - [ ] **M3 — 군상극 워크플로우 & 확장**: Roster 매트릭스·관계망 그래프, `world/`↔`bot/` 정합성 뷰, `kind: module`, `tome init` 스캐폴딩, Orca 워크트리 전환기
 
 상세 범위와 근거는 [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md) §9를 참고하세요.
