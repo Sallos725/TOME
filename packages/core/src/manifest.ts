@@ -302,23 +302,51 @@ const budgetSchema = z
   })
   .strict();
 
+const moduleSchema = z
+  .object({
+    name: z.string().min(1, 'module.name must be a non-empty string'),
+    description: textSourceSchema.optional(),
+    namespace: z.string().optional(),
+    icon: z.string().min(1).optional(),
+    lowLevelAccess: z.boolean().optional(),
+    hideIcon: z.boolean().optional(),
+    toggles: togglesSpecSchema.optional(),
+    style: styleSpecSchema.optional(),
+    backgroundEmbedding: textSourceSchema.optional(),
+  })
+  .strict();
+
+const assetsSchema = z
+  .object({
+    icon: z.string().min(1).optional(),
+    files: stringOrStringArray.optional(),
+    sort: z.enum(['path', 'name']).optional(),
+    nameMode: z.enum(['stem', 'filename']).optional(),
+  })
+  .strict();
+
 const outputsSchema = z
   .object({
     card: z.string().min(1).optional(),
     lorebook: z.string().min(1).optional(),
     regex: z.string().min(1).optional(),
+    charx: z.union([z.string().min(1), z.boolean()]).optional(),
+    moduleCharx: z.union([z.string().min(1), z.boolean()]).optional(),
+    risum: z.union([z.string().min(1), z.boolean()]).optional(),
   })
   .strict();
 
 const manifestSchema = z
   .object({
     schemaVersion: z.literal(1),
-    kind: z.literal('card'),
+    kind: z.enum(['card', 'module']),
     id: z
       .string()
       .min(1)
       .refine(isSingleFilenameComponent, 'id must be a valid single filename component'),
-    card: cardSchema,
+    card: cardSchema.optional(),
+    module: moduleSchema.optional(),
+    assets: assetsSchema.optional(),
     folders: z.array(folderSchema).optional(),
     sources: z.array(sourceSchema).optional(),
     transforms: z
@@ -467,12 +495,12 @@ export function parseManifest(raw: string, file = 'bot.yaml'): ParsedManifestRes
     });
     earlyUnsupported = true;
   }
-  if ('kind' in rawObj && rawObj.kind !== 'card') {
+  if ('kind' in rawObj && rawObj.kind !== 'card' && rawObj.kind !== 'module') {
     const span = lineIndex.getSpan(['kind']);
     diagnostics.push({
       code: 'MAN-001',
       severity: 'error',
-      message: `Unsupported project kind "${String(rawObj.kind)}": M1 supports only kind: card`,
+      message: `Unsupported project kind "${String(rawObj.kind)}": expected "card" or "module"`,
       file,
       line: span.startLine,
       column: lineIndex.getColumn(['kind']),
@@ -519,11 +547,47 @@ export function parseManifest(raw: string, file = 'bot.yaml'): ParsedManifestRes
   }
 
   const data = parsed.data;
+  if (data.kind === 'card' && !data.card) {
+    const span = lineIndex.getSpan(['card']);
+    diagnostics.push({
+      code: 'MAN-001',
+      severity: 'error',
+      message: `kind: card requires a "card" section`,
+      file,
+      line: span.startLine,
+      column: lineIndex.getColumn(['card']),
+      nonSuppressible: true,
+    });
+    return { manifest: null, lineIndex, diagnostics, hasBlockingError: true };
+  }
+  if (data.kind === 'module' && !data.module) {
+    const span = lineIndex.getSpan(['module']);
+    diagnostics.push({
+      code: 'MAN-001',
+      severity: 'error',
+      message: `kind: module requires a "module" section`,
+      file,
+      line: span.startLine,
+      column: lineIndex.getColumn(['module']),
+      nonSuppressible: true,
+    });
+    return { manifest: null, lineIndex, diagnostics, hasBlockingError: true };
+  }
+
+  const normalizedCard = data.card ?? {
+    name: data.module!.name,
+    creatorNotes: data.module!.description,
+    toggles: data.module!.toggles,
+    style: data.module!.style,
+  };
+
   const manifest: Manifest = {
     schemaVersion: data.schemaVersion,
     kind: data.kind,
     id: data.id,
-    card: data.card,
+    card: normalizedCard,
+    module: data.module,
+    assets: data.assets,
     folders: data.folders ?? [],
     sources: data.sources ?? [],
     transforms: data.transforms,
@@ -717,6 +781,17 @@ export function parseManifest(raw: string, file = 'bot.yaml'): ParsedManifestRes
     ['lorebook', outputLorebook, manifest.outputs?.lorebook ? ['outputs', 'lorebook'] : ['outputs']],
     ['regex', outputRegex, manifest.outputs?.regex ? ['outputs', 'regex'] : ['outputs']],
   ];
+  if (typeof manifest.outputs?.charx === 'string') {
+    outputChecks.push(['charx', manifest.outputs.charx, ['outputs', 'charx']]);
+  }
+  if (typeof manifest.outputs?.moduleCharx === 'string') {
+    outputChecks.push(['moduleCharx', manifest.outputs.moduleCharx, ['outputs', 'moduleCharx']]);
+  } else if (manifest.kind === 'module') {
+    outputChecks.push(['moduleCharx', `${manifest.id}.module.charx`, ['id']]);
+  }
+  if (typeof manifest.outputs?.risum === 'string') {
+    outputChecks.push(['risum', manifest.outputs.risum, ['outputs', 'risum']]);
+  }
   const seenOutputs = new Map<string, string>();
   for (const [kind, fname, path] of outputChecks) {
     if (!isSingleFilenameComponent(fname)) {
@@ -896,6 +971,50 @@ export function extractManifestInputSpecs(
         }
       }
     }
+  }
+
+  if (manifest.module) {
+    pushTextSource('module.description', manifest.module.description, ['module', 'description']);
+    pushTextSource('module.backgroundEmbedding', manifest.module.backgroundEmbedding, [
+      'module',
+      'backgroundEmbedding',
+    ]);
+    if (manifest.module.toggles && typeof manifest.module.toggles === 'object' && !manifest.card.toggles) {
+      specs.push({
+        id: 'module.toggles',
+        kind: 'singleFile',
+        patterns: [manifest.module.toggles.file],
+        sort: 'path',
+        manifestSpan: lineIndex.getSpan(['module', 'toggles', 'file']),
+        fieldPath: 'module.toggles.file',
+      });
+    }
+  }
+
+  const iconFile = manifest.assets?.icon ?? manifest.module?.icon;
+  if (iconFile) {
+    const iconPath = manifest.assets?.icon ? ['assets', 'icon'] : ['module', 'icon'];
+    specs.push({
+      id: 'assets.icon',
+      kind: 'assetIcon',
+      patterns: [iconFile],
+      sort: 'path',
+      manifestSpan: lineIndex.getSpan(iconPath),
+      fieldPath: iconPath.join('.'),
+      binary: true,
+    });
+  }
+
+  if (manifest.assets?.files) {
+    specs.push({
+      id: 'assets.files',
+      kind: 'asset',
+      patterns: toArray(manifest.assets.files),
+      sort: manifest.assets.sort ?? 'path',
+      manifestSpan: lineIndex.getSpan(['assets', 'files']),
+      fieldPath: 'assets.files',
+      binary: true,
+    });
   }
 
   return specs;

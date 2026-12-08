@@ -67,7 +67,7 @@ card:
 
   it('rejects unsupported schemaVersion and kind before running readers', () => {
     const raw = `schemaVersion: 2
-kind: module
+kind: plugin
 id: mod
 card:
   name: Mod
@@ -76,6 +76,31 @@ card:
     expect(res.hasBlockingError).toBe(true);
     expect(res.manifest).toBeNull();
     expect(res.diagnostics.map((d) => d.line)).toEqual([1, 2]);
+  });
+
+  it('parses kind: module manifests with module metadata and binary asset specs', () => {
+    const raw = `schemaVersion: 1
+kind: module
+id: status-hud
+module:
+  name: Status HUD
+  description: Reusable status window module
+  namespace: status_hud
+  lowLevelAccess: false
+  hideIcon: true
+assets:
+  icon: assets/icon.png
+  files: assets/imgs/*.webp
+build:
+  timestamp: fixed:1700000000
+`;
+    const res = parseManifest(raw);
+    expect(res.hasBlockingError).toBe(false);
+    expect(res.manifest?.kind).toBe('module');
+    expect(res.manifest?.module?.namespace).toBe('status_hud');
+    const specs = extractManifestInputSpecs(res.manifest!, res.lineIndex);
+    expect(specs.some((s) => s.id === 'assets.icon' && s.binary)).toBe(true);
+    expect(specs.some((s) => s.id === 'assets.files' && s.binary)).toBe(true);
   });
 
   it('rejects duplicate folder IDs, duplicate final folder keys, and unknown folder refs', () => {
