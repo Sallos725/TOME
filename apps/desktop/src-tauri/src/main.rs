@@ -210,6 +210,15 @@ fn main() {
     let app = tauri::Builder::default()
         .manage(SidecarState(Mutex::new(None)))
         .setup(|app| {
+            // Explicitly set high-resolution runtime window & taskbar icon (WM_SETICON on Windows)
+            if let Some(win) = app.get_webview_window("main") {
+                if let Ok(icon) = tauri::image::Image::from_bytes(include_bytes!("../icons/icon.png")) {
+                    let _ = win.set_icon(icon);
+                } else if let Some(icon) = app.default_window_icon().cloned() {
+                    let _ = win.set_icon(icon);
+                }
+            }
+
             let port = pick_free_port();
             let workspace_dir = clean_path(resolve_initial_workspace());
             let resource_dir = clean_path(app.path().resource_dir()?);
