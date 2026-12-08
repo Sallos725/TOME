@@ -17,6 +17,7 @@
   },
   "dependencies": {
     "@tome/core": "workspace:*",
+    "@tome/studio": "workspace:*",
     "fast-glob": "^3.3.3"
   }
 }

@@ -23,6 +23,9 @@ importers:
       '@tome/core':
         specifier: workspace:*
         version: link:../core
+      '@tome/studio':
+        specifier: workspace:*
+        version: link:../studio
       fast-glob:
         specifier: ^3.3.3
         version: 3.3.3

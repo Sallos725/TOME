@@ -55,7 +55,7 @@ interface ParsedArgs {
   flags: Record<string, string | boolean>;
 }
 
-const VALUE_FLAGS = new Set(['--target', '--out', '--input', '--seed']);
+const VALUE_FLAGS = new Set(['--target', '--out', '--input', '--seed', '--port', '--host']);
 const BOOLEAN_FLAGS = new Set(['--json', '--help', '-h', '--version', '-v']);
 
 function parseCliArgs(argv: string[]): ParsedArgs {
@@ -105,6 +105,7 @@ function printUsage(stdout: (s: string) => void): void {
       '  tome explain <id-or-title> [--target <dir>]',
       '  tome probe (<message> | --input <file>) [--seed <int>] [--target <dir>]',
       '  tome build [--out <dir>] [--target <dir>]',
+      '  tome studio [--port <port>] [--host <host>] [--out <dir>] [--target <dir>]',
       '',
     ].join('\n'),
   );
@@ -358,6 +359,50 @@ export async function runCli(argv: string[], io?: Partial<CliIo>): Promise<numbe
         for (const w of written) {
           stdout(`  ${w}\n`);
         }
+        return 0;
+      }
+
+      case 'studio': {
+        if (parsed.positionals.length > 0) {
+          throw new OperationalError(
+            `Unexpected arguments for "studio": ${parsed.positionals.join(' ')}`,
+          );
+        }
+        let port = 4173;
+        if (typeof parsed.flags['--port'] === 'string') {
+          if (!/^\d+$/.test(parsed.flags['--port'].trim())) {
+            throw new OperationalError(
+              `Invalid --port "${parsed.flags['--port']}": expected a non-negative integer`,
+            );
+          }
+          port = Number(parsed.flags['--port'].trim());
+        }
+        const host =
+          typeof parsed.flags['--host'] === 'string' ? parsed.flags['--host'] : '127.0.0.1';
+        const outDir =
+          typeof parsed.flags['--out'] === 'string'
+            ? path.resolve(cwd, parsed.flags['--out'])
+            : undefined;
+
+        const { startStudioServer } = await import('@tome/studio');
+        const srv = await startStudioServer({
+          targetDir,
+          outDir,
+          host,
+          port,
+        });
+
+        stdout(`TOME Studio running at ${srv.url}\n`);
+        stdout(`  Target: ${targetDir}\n`);
+        stdout(`  Press Ctrl+C to stop.\n`);
+
+        await new Promise<void>((resolve) => {
+          const shutdown = () => {
+            void srv.close().finally(resolve);
+          };
+          process.once('SIGINT', shutdown);
+          process.once('SIGTERM', shutdown);
+        });
         return 0;
       }
 

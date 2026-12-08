@@ -163,6 +163,12 @@ build:
     const builtCard = JSON.parse(await readFile(path.join(root, 'dist', 'harbor.json'), 'utf8'));
     expect(builtCard.data.name).toBe('Harbor');
 
+    // 6. Serves built React SPA HTML at /
+    const htmlResp = await fetch(`${srv.url}/`);
+    expect(htmlResp.status).toBe(200);
+    const htmlText = await htmlResp.text();
+    expect(htmlText).toContain('<div id="root"></div>');
+
     ws.close();
   });
 
