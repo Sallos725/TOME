@@ -1,5 +1,11 @@
-import { useEffect, useState } from 'react';
-import type { AiProviderKind, AiPublicConfig } from '../../server/ai-config.js';
+import { useEffect, useRef, useState } from 'react';
+import type {
+  AiProviderKind,
+  AiPublicConfig,
+  CustomEndpointFormat,
+  SystemPromptMode,
+  VertexAuthMode,
+} from '../../server/ai-config.js';
 import { useI18n } from '../i18n.js';
 
 interface AiSettingsModalProps {
@@ -21,44 +27,133 @@ const PROVIDER_DEFAULTS: Record<AiProviderKind, { baseUrl: string; model: string
     baseUrl: 'https://generativelanguage.googleapis.com/v1beta',
     model: 'gemini-2.5-pro',
   },
+  'vertex-ai': {
+    baseUrl: '',
+    model: 'gemini-2.5-pro',
+  },
+  'custom-endpoint': {
+    baseUrl: 'https://your-endpoint.example.com/v1/chat/completions',
+    model: 'gpt-4o',
+  },
 };
+
+function parseHeadersText(raw: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const line of raw.split(/\r?\n/)) {
+    const idx = line.indexOf(':');
+    if (idx <= 0) continue;
+    const key = line.slice(0, idx).trim();
+    const val = line.slice(idx + 1).trim();
+    if (key && val) out[key] = val;
+  }
+  return out;
+}
 
 export function AiSettingsModal({ onClose, onUpdated, onToast }: AiSettingsModalProps) {
   const { t } = useI18n();
+  const modalRef = useRef<HTMLDivElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
   const [loaded, setLoaded] = useState<AiPublicConfig | null>(null);
   const [provider, setProvider] = useState<AiProviderKind>('openai-compatible');
   const [baseUrl, setBaseUrl] = useState(PROVIDER_DEFAULTS['openai-compatible'].baseUrl);
   const [model, setModel] = useState(PROVIDER_DEFAULTS['openai-compatible'].model);
   const [apiKey, setApiKey] = useState('');
   const [temperature, setTemperature] = useState('0.4');
+
+  // Custom Endpoint fields
+  const [customEndpointFormat, setCustomEndpointFormat] = useState<CustomEndpointFormat>('openai');
+  const [customHeadersText, setCustomHeadersText] = useState('');
+
+  // Vertex AI fields
+  const [vertexAuthMode, setVertexAuthMode] = useState<VertexAuthMode>('service-account');
+  const [vertexProjectId, setVertexProjectId] = useState('');
+  const [vertexLocation, setVertexLocation] = useState('us-central1');
+  const [vertexSaJson, setVertexSaJson] = useState('');
+  const [vertexSaFileName, setVertexSaFileName] = useState('');
+
+  // Custom System Prompt fields
+  const [customSystemPrompt, setCustomSystemPrompt] = useState('');
+  const [systemPromptMode, setSystemPromptMode] = useState<SystemPromptMode>('append');
+  const [includeEditProtocol, setIncludeEditProtocol] = useState(true);
+
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<{ ok: boolean; text: string } | null>(null);
+
+  const applyPublicConfig = (cfg: AiPublicConfig) => {
+    setLoaded(cfg);
+    setProvider(cfg.provider);
+    setBaseUrl(cfg.baseUrl);
+    setModel(cfg.model);
+    setTemperature(String(cfg.temperature));
+    setCustomEndpointFormat(cfg.customEndpointFormat);
+    setVertexAuthMode(cfg.vertexAuthMode);
+    setVertexProjectId(cfg.vertexProjectId);
+    setVertexLocation(cfg.vertexLocation || 'us-central1');
+    setCustomSystemPrompt(cfg.customSystemPrompt);
+    setSystemPromptMode(cfg.systemPromptMode);
+    setIncludeEditProtocol(cfg.includeEditProtocol);
+  };
 
   useEffect(() => {
     void (async () => {
       const resp = await fetch('/api/ai/config', { cache: 'no-store' });
       if (resp.ok) {
         const cfg = (await resp.json()) as AiPublicConfig;
-        setLoaded(cfg);
-        setProvider(cfg.provider);
-        setBaseUrl(cfg.baseUrl);
-        setModel(cfg.model);
-        setTemperature(String(cfg.temperature));
+        applyPublicConfig(cfg);
       }
     })();
   }, []);
 
-  const handleProviderChange = (next: AiProviderKind) => {
-    setProvider(next);
-    setBaseUrl(PROVIDER_DEFAULTS[next].baseUrl);
-    setModel(PROVIDER_DEFAULTS[next].model);
+  const preserveScroll = (fn: () => void) => {
+    const top = modalRef.current?.scrollTop ?? 0;
+    fn();
+    if (modalRef.current) modalRef.current.scrollTop = top;
+    requestAnimationFrame(() => {
+      if (modalRef.current) modalRef.current.scrollTop = top;
+    });
   };
 
-  const handleSave = async (clearApiKey = false) => {
+  const handleProviderChange = (next: AiProviderKind) => {
+    preserveScroll(() => {
+      setProvider(next);
+      setBaseUrl(PROVIDER_DEFAULTS[next].baseUrl);
+      setModel(PROVIDER_DEFAULTS[next].model);
+    });
+  };
+
+  const handleVertexJsonFileChange = async (file: File | null) => {
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text) as { project_id?: string; client_email?: string; private_key?: string };
+      if (!parsed.client_email || !parsed.private_key || !parsed.project_id) {
+        onToast('유효한 Google Service Account JSON이 아닙니다 (project_id, client_email, private_key 필요)', true);
+        return;
+      }
+      setVertexSaJson(text);
+      setVertexSaFileName(file.name);
+      setVertexProjectId(parsed.project_id);
+      onToast(`Service Account JSON 불러옴 (${parsed.client_email}) — 설정 저장을 눌러 적용하세요`);
+    } catch {
+      onToast('JSON 파일 파싱에 실패했습니다', true);
+    }
+  };
+
+  const handleSave = async (opts: {
+    clearApiKey?: boolean;
+    clearVertexServiceAccount?: boolean;
+    clearCustomHeaders?: boolean;
+  } = {}) => {
+    const top = modalRef.current?.scrollTop ?? 0;
     setSaving(true);
     setTestResult(null);
     try {
+      const parsedHeaders = customHeadersText.trim()
+        ? parseHeadersText(customHeadersText)
+        : undefined;
+
       const resp = await fetch('/api/ai/config', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -67,27 +162,48 @@ export function AiSettingsModal({ onClose, onUpdated, onToast }: AiSettingsModal
           baseUrl: baseUrl.trim(),
           model: model.trim(),
           apiKey: apiKey.trim() || undefined,
-          clearApiKey,
+          clearApiKey: opts.clearApiKey,
           temperature: Number(temperature) || 0.4,
+          customSystemPrompt,
+          systemPromptMode,
+          includeEditProtocol,
+          customEndpointFormat,
+          customHeaders: parsedHeaders,
+          clearCustomHeaders: opts.clearCustomHeaders,
+          vertexProjectId: vertexProjectId.trim(),
+          vertexLocation: vertexLocation.trim() || 'us-central1',
+          vertexAuthMode,
+          vertexServiceAccountJson: vertexSaJson.trim() || undefined,
+          clearVertexServiceAccount: opts.clearVertexServiceAccount,
         }),
       });
       const data = (await resp.json()) as { ok: boolean; config?: AiPublicConfig; error?: string };
       if (!resp.ok || !data.ok || !data.config) {
         onToast(data.error ?? 'Failed to save AI config', true);
-      } else {
-        setLoaded(data.config);
-        setApiKey('');
-        onUpdated(data.config);
-        onToast('AI API 설정을 로컬(~/.tome/ai-config.json)에 저장했습니다');
+        return false;
       }
+      applyPublicConfig(data.config);
+      setApiKey('');
+      setVertexSaJson('');
+      setVertexSaFileName('');
+      if (parsedHeaders || opts.clearCustomHeaders) {
+        setCustomHeadersText('');
+      }
+      onUpdated(data.config);
+      onToast('AI API 설정을 로컬(~/.tome/ai-config.json)에 저장했습니다');
+      return true;
     } finally {
       setSaving(false);
+      if (modalRef.current) modalRef.current.scrollTop = top;
+      requestAnimationFrame(() => {
+        if (modalRef.current) modalRef.current.scrollTop = top;
+      });
     }
   };
 
   const handleTest = async () => {
-    // Save pending edits first so test uses current inputs
-    await handleSave(false);
+    const saved = await handleSave();
+    if (!saved) return;
     setTesting(true);
     setTestResult(null);
     try {
@@ -112,9 +228,16 @@ export function AiSettingsModal({ onClose, onUpdated, onToast }: AiSettingsModal
     }
   };
 
+  const showApiKeyInput =
+    provider !== 'vertex-ai' || vertexAuthMode === 'api-key';
+
   return (
     <div className="modal-backdrop" role="dialog" aria-modal="true">
-      <div className="modal-card">
+      <div
+        ref={modalRef}
+        className="modal-card"
+        style={{ maxWidth: 640, maxHeight: '88vh', overflowY: 'auto' }}
+      >
         <div className="card-header">
           <h3 className="card-title">🔑 {t('aiSettingsTitle')}</h3>
           <button type="button" className="btn btn-sm" onClick={onClose}>
@@ -151,7 +274,9 @@ export function AiSettingsModal({ onClose, onUpdated, onToast }: AiSettingsModal
             >
               <option value="openai-compatible">OpenAI 호환 (OpenAI / OpenRouter / Ollama)</option>
               <option value="anthropic">Anthropic (Claude)</option>
-              <option value="gemini">Google Gemini</option>
+              <option value="gemini">Google Gemini (AI Studio)</option>
+              <option value="vertex-ai">Google Cloud Vertex AI (Gemini / Claude)</option>
+              <option value="custom-endpoint">Custom Endpoint (임의 전체 URL / 프록시)</option>
             </select>
           </div>
 
@@ -169,57 +294,318 @@ export function AiSettingsModal({ onClose, onUpdated, onToast }: AiSettingsModal
           </div>
         </div>
 
-        <div className="field-group" style={{ marginBottom: 10 }}>
-          <label className="field-label">{t('aiBaseUrlLabel')}</label>
-          <input
-            type="text"
-            className="input mono"
-            value={baseUrl}
-            onChange={(e) => setBaseUrl(e.target.value)}
-          />
-        </div>
+        {/* Custom Endpoint specific options */}
+        {provider === 'custom-endpoint' && (
+          <div
+            style={{
+              padding: 10,
+              marginBottom: 10,
+              borderRadius: 6,
+              border: '1px solid var(--border)',
+              background: 'var(--bg)',
+            }}
+          >
+            <div className="field-group" style={{ marginBottom: 8 }}>
+              <label className="field-label">{t('aiEndpointFormatLabel')}</label>
+              <select
+                className="select"
+                value={customEndpointFormat}
+                onChange={(e) => setCustomEndpointFormat(e.target.value as CustomEndpointFormat)}
+              >
+                <option value="openai">OpenAI Chat Completions JSON</option>
+                <option value="anthropic">Anthropic Messages JSON</option>
+                <option value="gemini">Google Gemini generateContent JSON</option>
+              </select>
+            </div>
+            <div className="field-group" style={{ marginBottom: 8 }}>
+              <label className="field-label">{t('aiEndpointUrlLabel')}</label>
+              <input
+                type="text"
+                className="input mono"
+                placeholder="https://my-proxy.example.com/v1/chat/completions"
+                value={baseUrl}
+                onChange={(e) => setBaseUrl(e.target.value)}
+              />
+            </div>
+            <div className="field-group">
+              <label className="field-label">
+                <span>{t('aiCustomHeadersLabel')}</span>
+                {loaded && loaded.customHeaderKeys.length > 0 && (
+                  <span className="badge badge-ok">
+                    {t('aiCustomHeadersSaved')}: {loaded.customHeaderKeys.join(', ')}
+                  </span>
+                )}
+              </label>
+              <textarea
+                className="textarea mono"
+                style={{ minHeight: 54 }}
+                placeholder={'X-Custom-Header: value\nCF-Access-Client-Id: ...'}
+                value={customHeadersText}
+                onChange={(e) => setCustomHeadersText(e.target.value)}
+              />
+              {loaded && loaded.customHeaderKeys.length > 0 && (
+                <div style={{ marginTop: 4 }}>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    disabled={saving}
+                    onClick={() => void handleSave({ clearCustomHeaders: true })}
+                  >
+                    {t('aiClearHeadersBtn')}
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* Vertex AI specific options */}
+        {provider === 'vertex-ai' && (
+          <div
+            style={{
+              padding: 10,
+              marginBottom: 10,
+              borderRadius: 6,
+              border: '1px solid var(--border)',
+              background: 'var(--bg)',
+            }}
+          >
+            <div className="field-group" style={{ marginBottom: 8 }}>
+              <label className="field-label">{t('aiVertexAuthModeLabel')}</label>
+              <select
+                className="select"
+                value={vertexAuthMode}
+                onChange={(e) => setVertexAuthMode(e.target.value as VertexAuthMode)}
+              >
+                <option value="service-account">{t('aiVertexAuthSa')}</option>
+                <option value="api-key">{t('aiVertexAuthApiKey')}</option>
+              </select>
+            </div>
+
+            <div className="form-grid" style={{ marginBottom: 8 }}>
+              <div className="field-group">
+                <label className="field-label">{t('aiVertexProjectLabel')}</label>
+                <input
+                  type="text"
+                  className="input mono"
+                  placeholder="my-gcp-project-id"
+                  value={vertexProjectId}
+                  onChange={(e) => setVertexProjectId(e.target.value)}
+                />
+              </div>
+              <div className="field-group">
+                <label className="field-label">{t('aiVertexLocationLabel')}</label>
+                <input
+                  type="text"
+                  className="input mono"
+                  list="vertex-locations"
+                  value={vertexLocation}
+                  onChange={(e) => setVertexLocation(e.target.value)}
+                />
+                <datalist id="vertex-locations">
+                  <option value="global" />
+                  <option value="us-central1" />
+                  <option value="us-east5" />
+                  <option value="asia-northeast3" />
+                  <option value="europe-west4" />
+                </datalist>
+              </div>
+            </div>
+
+            {vertexAuthMode === 'service-account' && (
+              <div className="field-group" style={{ marginBottom: 8 }}>
+                <label className="field-label">
+                  <span>{t('aiVertexSaLabel')}</span>
+                  {loaded?.hasVertexServiceAccount ? (
+                    <span className="badge badge-ok">
+                      {t('aiVertexSaSaved')} ({loaded.vertexClientEmail})
+                    </span>
+                  ) : (
+                    <span className="badge badge-warn">{t('aiKeyMissing')}</span>
+                  )}
+                </label>
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 6 }}>
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept=".json,application/json"
+                    style={{ display: 'none' }}
+                    onChange={(e) => void handleVertexJsonFileChange(e.target.files?.[0] ?? null)}
+                  />
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={() => fileInputRef.current?.click()}
+                  >
+                    {t('aiVertexSaUploadBtn')}
+                  </button>
+                  {vertexSaFileName && (
+                    <span className="badge badge-ok">{vertexSaFileName}</span>
+                  )}
+                  {loaded?.hasVertexServiceAccount && (
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      disabled={saving}
+                      onClick={() => void handleSave({ clearVertexServiceAccount: true })}
+                    >
+                      {t('aiVertexSaClearBtn')}
+                    </button>
+                  )}
+                </div>
+                <textarea
+                  className="textarea mono"
+                  style={{ minHeight: 62, fontSize: 11.5 }}
+                  placeholder={t('aiVertexSaPastePlaceholder')}
+                  value={vertexSaJson}
+                  onChange={(e) => setVertexSaJson(e.target.value)}
+                />
+              </div>
+            )}
+
+            <div className="field-group">
+              <label className="field-label">{t('aiVertexBaseUrlOverrideLabel')}</label>
+              <input
+                type="text"
+                className="input mono"
+                placeholder="https://us-central1-aiplatform.googleapis.com/v1 (비워두면 자동)"
+                value={baseUrl}
+                onChange={(e) => setBaseUrl(e.target.value)}
+              />
+            </div>
+          </div>
+        )}
+
+        {/* Standard Base URL for openai-compatible / anthropic / gemini */}
+        {provider !== 'custom-endpoint' && provider !== 'vertex-ai' && (
+          <div className="field-group" style={{ marginBottom: 10 }}>
+            <label className="field-label">{t('aiBaseUrlLabel')}</label>
+            <input
+              type="text"
+              className="input mono"
+              value={baseUrl}
+              onChange={(e) => setBaseUrl(e.target.value)}
+            />
+          </div>
+        )}
 
         <div className="field-group" style={{ marginBottom: 10 }}>
           <label className="field-label">{t('aiModelLabel')}</label>
           <input
             type="text"
             className="input mono"
+            placeholder={provider === 'vertex-ai' ? 'gemini-2.5-pro 또는 claude-sonnet-4@20250514' : ''}
             value={model}
             onChange={(e) => setModel(e.target.value)}
           />
         </div>
 
-        <div className="field-group" style={{ marginBottom: 12 }}>
-          <label className="field-label">
-            <span>{t('aiKeyLabel')}</span>
-            {loaded?.hasApiKey ? (
-              <span className="badge badge-ok">
-                {t('aiKeySaved')} ({loaded.apiKeyHint})
-              </span>
-            ) : (
-              <span className="badge badge-warn">{t('aiKeyMissing')}</span>
-            )}
-          </label>
-          <div style={{ display: 'flex', gap: 6 }}>
-            <input
-              type="password"
-              className="input mono"
-              style={{ flex: 1 }}
-              placeholder={loaded?.hasApiKey ? loaded.apiKeyHint : 'sk-...'}
-              value={apiKey}
-              onChange={(e) => setApiKey(e.target.value)}
-            />
-            {loaded?.hasApiKey && (
+        {showApiKeyInput && (
+          <div className="field-group" style={{ marginBottom: 12 }}>
+            <label className="field-label">
+              <span>{t('aiKeyLabel')}</span>
+              {loaded?.hasApiKey ? (
+                <span className="badge badge-ok">
+                  {t('aiKeySaved')} ({loaded.apiKeyHint})
+                </span>
+              ) : (
+                <span className="badge badge-warn">{t('aiKeyMissing')}</span>
+              )}
+            </label>
+            <div style={{ display: 'flex', gap: 6 }}>
+              <input
+                type="password"
+                className="input mono"
+                style={{ flex: 1 }}
+                placeholder={
+                  loaded?.hasApiKey
+                    ? loaded.apiKeyHint
+                    : provider === 'vertex-ai'
+                      ? 'AQ. / AIza... / ya29....'
+                      : 'sk-...'
+                }
+                value={apiKey}
+                onChange={(e) => setApiKey(e.target.value)}
+              />
+              {loaded?.hasApiKey && (
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  disabled={saving}
+                  onClick={() => void handleSave({ clearApiKey: true })}
+                >
+                  {t('aiClearKey')}
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* Default System Prompt Configuration */}
+        <div
+          style={{
+            padding: 10,
+            marginBottom: 12,
+            borderRadius: 6,
+            border: '1px solid var(--border)',
+            background: 'var(--bg)',
+          }}
+        >
+          <div
+            style={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              gap: 8,
+              marginBottom: 8,
+              flexWrap: 'wrap',
+            }}
+          >
+            <strong style={{ fontSize: 12.5 }}>🎛️ {t('aiSystemPromptSection')}</strong>
+            <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
               <button
                 type="button"
-                className="btn btn-sm"
-                disabled={saving}
-                onClick={() => void handleSave(true)}
+                className="toggle-btn"
+                aria-pressed={includeEditProtocol}
+                onClick={() => setIncludeEditProtocol((v) => !v)}
               >
-                {t('aiClearKey')}
+                {t('aiEditProtocolToggle')}: {includeEditProtocol ? 'ON' : 'OFF'}
               </button>
-            )}
+              {customSystemPrompt && (
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => {
+                    setCustomSystemPrompt('');
+                    setSystemPromptMode('append');
+                    setIncludeEditProtocol(true);
+                  }}
+                >
+                  {t('aiResetPromptBtn')}
+                </button>
+              )}
+            </div>
           </div>
+
+          <div className="field-group" style={{ marginBottom: 8 }}>
+            <label className="field-label">{t('aiSystemPromptModeLabel')}</label>
+            <select
+              className="select"
+              value={systemPromptMode}
+              onChange={(e) => setSystemPromptMode(e.target.value as SystemPromptMode)}
+            >
+              <option value="append">{t('aiSystemPromptModeAppend')}</option>
+              <option value="replace">{t('aiSystemPromptModeReplace')}</option>
+            </select>
+          </div>
+
+          <textarea
+            className="textarea"
+            style={{ minHeight: 84 }}
+            placeholder={t('aiSystemPromptPlaceholder')}
+            value={customSystemPrompt}
+            onChange={(e) => setCustomSystemPrompt(e.target.value)}
+          />
         </div>
 
         {testResult && (
@@ -255,7 +641,7 @@ export function AiSettingsModal({ onClose, onUpdated, onToast }: AiSettingsModal
               type="button"
               className="btn btn-primary"
               disabled={saving}
-              onClick={() => void handleSave(false)}
+              onClick={() => void handleSave()}
             >
               {saving ? t('saving') : t('aiSaveConfigBtn')}
             </button>

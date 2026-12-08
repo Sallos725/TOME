@@ -166,7 +166,7 @@ export function App() {
               onClick={() => setShowAiSettings(true)}
             >
               {t('aiApiBtn')}
-              {aiConfig?.hasApiKey ? ' ●' : ''}
+              {aiConfig?.hasCredentials ? ' ●' : ''}
             </button>
 
             {/* Explicit ON/OFF Live Preview Dock Toggle */}
