@@ -10,6 +10,13 @@ import type {
 import type { AiPublicConfig } from './ai-config.js';
 import type { DryRunValidationResult, FileDiffSummary } from './diff.js';
 import type { AiChatMessage, ProposedFileEdit } from './ai-provider.js';
+import type {
+  GitChangedFile,
+  GitCommitDetail,
+  GitCommitSummary,
+  GitStatusResponse,
+} from './git-service.js';
+import type { InitWorkspaceRequest, WorkspaceListItem } from './workspaces.js';
 
 export interface StudioBuildOutcome {
   ok: boolean;
@@ -189,7 +196,19 @@ export interface AiApplyResponse {
   state: StudioWorkspaceState;
 }
 
-export type { AiPublicConfig, DryRunValidationResult, FileDiffSummary, AiChatMessage, ProposedFileEdit };
+export type {
+  AiPublicConfig,
+  DryRunValidationResult,
+  FileDiffSummary,
+  AiChatMessage,
+  ProposedFileEdit,
+  GitChangedFile,
+  GitCommitDetail,
+  GitCommitSummary,
+  GitStatusResponse,
+  InitWorkspaceRequest,
+  WorkspaceListItem,
+};
 
 export type StudioWsMessage = {
   type: 'state';

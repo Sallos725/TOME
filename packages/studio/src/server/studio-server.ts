@@ -29,6 +29,19 @@ import {
   testAiConnection,
 } from './ai-provider.js';
 import { computeLineDiff, dryRunProposedEdits, type FileDiffSummary } from './diff.js';
+import {
+  commitGitChanges,
+  getGitCommitDetail,
+  getGitLog,
+  getGitStatus,
+} from './git-service.js';
+import {
+  initStarterWorkspace,
+  listWorkspaces,
+  registerWorkspacePath,
+  removeWorkspacePath,
+  type InitWorkspaceRequest,
+} from './workspaces.js';
 import type {
   AiApplyRequest,
   AiApplyResponse,
@@ -130,8 +143,8 @@ async function readJsonBody(req: IncomingMessage): Promise<unknown> {
 export async function startStudioServer(
   options: StudioServerOptions,
 ): Promise<RunningStudioServer> {
-  const targetDir = path.resolve(options.targetDir);
-  const outDir = path.resolve(options.outDir ?? path.join(targetDir, 'dist'));
+  let targetDir = path.resolve(options.targetDir);
+  let outDir = path.resolve(options.outDir ?? path.join(targetDir, 'dist'));
   const host = options.host ?? '127.0.0.1';
   const port = options.port ?? 4173;
   const webDistDir = options.webDistDir ?? DEFAULT_WEB_DIST;
@@ -335,16 +348,19 @@ export async function startStudioServer(
     return state;
   };
 
-  // Initial refresh before accepting requests
+  // Initial refresh & register workspace in ~/.tome/workspaces.json
   await refresh();
+  await registerWorkspacePath(targetDir, state.ir?.card.name).catch(() => {});
 
-  // File watcher excluding generated outputs & VCS/deps
+  // File watcher excluding generated outputs & VCS/deps (rebindable on workspace switch)
   let watcher: FSWatcher | null = null;
   let debounceTimer: ReturnType<typeof setTimeout> | null = null;
 
-  if (options.watch !== false) {
+  const startWatcher = () => {
+    if (options.watch === false) return;
     const absOutNorm = path.resolve(outDir);
-    watcher = chokidar.watch(targetDir, {
+    const currentDir = targetDir;
+    watcher = chokidar.watch(currentDir, {
       ignoreInitial: true,
       awaitWriteFinish: {
         stabilityThreshold: 50,
@@ -355,7 +371,7 @@ export async function startStudioServer(
         if (abs === absOutNorm || abs.startsWith(`${absOutNorm}${path.sep}`)) {
           return true;
         }
-        const rel = path.relative(targetDir, abs).replace(/\\/g, '/');
+        const rel = path.relative(currentDir, abs).replace(/\\/g, '/');
         if (!rel || rel.startsWith('..')) return false;
         const segments = rel.split('/');
         if (
@@ -386,7 +402,34 @@ export async function startStudioServer(
     watcher.on('unlink', scheduleRefresh);
     watcher.on('addDir', scheduleRefresh);
     watcher.on('unlinkDir', scheduleRefresh);
-  }
+  };
+
+  const switchWorkspace = async (nextDirRaw: string): Promise<StudioWorkspaceState> => {
+    const absNext = path.resolve(nextDirRaw.trim());
+    if (!existsSync(absNext)) {
+      throw new Error(`Directory "${absNext}" does not exist`);
+    }
+    if (debounceTimer) {
+      clearTimeout(debounceTimer);
+      debounceTimer = null;
+    }
+    if (watcher) {
+      await watcher.close();
+      watcher = null;
+    }
+    targetDir = absNext;
+    outDir = path.resolve(path.join(targetDir, 'dist'));
+    lastValidIr = null;
+    lastBuild = null;
+    recentChanges.length = 0;
+
+    const latest = await refresh();
+    await registerWorkspacePath(targetDir, latest.ir?.card.name).catch(() => {});
+    startWatcher();
+    return latest;
+  };
+
+  startWatcher();
 
   const server: Server = createServer(async (req, res) => {
     const reqUrl = new URL(req.url ?? '/', `http://${host}:${port}`);
@@ -701,6 +744,115 @@ export async function startStudioServer(
 
       if (pathname === '/api/changes' && req.method === 'GET') {
         sendJson(res, 200, { changes: recentChanges });
+        return;
+      }
+
+      // --- Git Status, Diff, Log & Atomic Commit ---
+      if (pathname === '/api/git/status' && req.method === 'GET') {
+        const status = await getGitStatus(targetDir);
+        sendJson(res, 200, status);
+        return;
+      }
+
+      if (pathname === '/api/git/log' && req.method === 'GET') {
+        const limitParam = Number(reqUrl.searchParams.get('limit') ?? '30');
+        const log = await getGitLog(targetDir, Number.isFinite(limitParam) ? limitParam : 30);
+        sendJson(res, 200, log);
+        return;
+      }
+
+      if (pathname === '/api/git/commit' && req.method === 'GET') {
+        const hash = reqUrl.searchParams.get('hash') ?? '';
+        try {
+          const detail = await getGitCommitDetail(targetDir, hash);
+          sendJson(res, 200, detail);
+        } catch (err) {
+          sendJson(res, 400, { error: err instanceof Error ? err.message : String(err) });
+        }
+        return;
+      }
+
+      if (pathname === '/api/git/commit' && req.method === 'POST') {
+        try {
+          const body = (await readJsonBody(req)) as { files?: string[]; message?: string };
+          const result = await commitGitChanges(
+            targetDir,
+            Array.isArray(body.files) ? body.files : [],
+            body.message ?? '',
+          );
+          const status = await getGitStatus(targetDir);
+          sendJson(res, 200, { ok: true, commit: result, status });
+        } catch (err) {
+          sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : String(err) });
+        }
+        return;
+      }
+
+      // --- Multi-Project Workspace Registry & Hot-Switching ---
+      if (pathname === '/api/workspaces' && req.method === 'GET') {
+        const workspaces = await listWorkspaces(targetDir);
+        sendJson(res, 200, { current: targetDir, workspaces });
+        return;
+      }
+
+      if (pathname === '/api/workspaces/register' && req.method === 'POST') {
+        try {
+          const body = (await readJsonBody(req)) as { path?: string; name?: string };
+          if (!body.path || !existsSync(path.resolve(body.path))) {
+            sendJson(res, 400, { ok: false, error: `Directory "${body.path ?? ''}" does not exist` });
+            return;
+          }
+          await registerWorkspacePath(body.path, body.name);
+          const workspaces = await listWorkspaces(targetDir);
+          sendJson(res, 200, { ok: true, workspaces });
+        } catch (err) {
+          sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : String(err) });
+        }
+        return;
+      }
+
+      if (pathname === '/api/workspaces/switch' && req.method === 'POST') {
+        try {
+          const body = (await readJsonBody(req)) as { path?: string };
+          if (!body.path) {
+            sendJson(res, 400, { ok: false, error: 'Missing target path' });
+            return;
+          }
+          const nextState = await switchWorkspace(body.path);
+          const workspaces = await listWorkspaces(targetDir);
+          sendJson(res, 200, { ok: true, state: nextState, workspaces });
+        } catch (err) {
+          sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : String(err) });
+        }
+        return;
+      }
+
+      if (pathname === '/api/workspaces/remove' && req.method === 'POST') {
+        try {
+          const body = (await readJsonBody(req)) as { path?: string };
+          if (!body.path) {
+            sendJson(res, 400, { ok: false, error: 'Missing path' });
+            return;
+          }
+          await removeWorkspacePath(body.path);
+          const workspaces = await listWorkspaces(targetDir);
+          sendJson(res, 200, { ok: true, workspaces });
+        } catch (err) {
+          sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : String(err) });
+        }
+        return;
+      }
+
+      if (pathname === '/api/workspaces/init' && req.method === 'POST') {
+        try {
+          const body = (await readJsonBody(req)) as InitWorkspaceRequest;
+          const created = await initStarterWorkspace(body);
+          const nextState = await switchWorkspace(created.path);
+          const workspaces = await listWorkspaces(targetDir);
+          sendJson(res, 200, { ok: true, created, state: nextState, workspaces });
+        } catch (err) {
+          sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : String(err) });
+        }
         return;
       }
 

@@ -1,0 +1,157 @@
+import { execFileSync } from 'node:child_process';
+import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { startStudioServer, type RunningStudioServer } from '../src/server/index.js';
+
+const tempDirs: string[] = [];
+const runningServers: RunningStudioServer[] = [];
+const origConfigDir = process.env.TOME_CONFIG_DIR;
+
+async function makeTempDir(prefix = 'tome-gw-'): Promise<string> {
+  const dir = await mkdtemp(path.join(os.tmpdir(), prefix));
+  tempDirs.push(dir);
+  return dir;
+}
+
+afterEach(async () => {
+  if (origConfigDir === undefined) delete process.env.TOME_CONFIG_DIR;
+  else process.env.TOME_CONFIG_DIR = origConfigDir;
+
+  while (runningServers.length > 0) {
+    await runningServers.pop()!.close();
+  }
+  while (tempDirs.length > 0) {
+    await rm(tempDirs.pop()!, { recursive: true, force: true });
+  }
+});
+
+describe('Git service and multi-project workspace hot-switching (ADR-0009)', () => {
+  it('inspects git status/diff, commits selected files atomically, and reads commit log + per-commit diff', async () => {
+    const cfgDir = await makeTempDir('tome-cfg-');
+    process.env.TOME_CONFIG_DIR = cfgDir;
+
+    const repo = await makeTempDir('tome-gitrepo-');
+    await mkdir(path.join(repo, 'lore'), { recursive: true });
+    await writeFile(
+      path.join(repo, 'bot.yaml'),
+      `schemaVersion: 1\nkind: card\nid: gbot\ncard: { name: GitBot }\nsources:\n  - id: s1\n    files: lore/*.md\n    format: frontmatter\nbuild: { timestamp: git }\n`,
+      'utf8',
+    );
+    await writeFile(
+      path.join(repo, 'lore/01.md'),
+      `---\nid: one\nname: One\nkeys: [one]\n---\nInitial line.\n`,
+      'utf8',
+    );
+
+    const gitEnv = {
+      ...process.env,
+      GIT_AUTHOR_NAME: 'Tester',
+      GIT_AUTHOR_EMAIL: 'tester@example.com',
+      GIT_COMMITTER_NAME: 'Tester',
+      GIT_COMMITTER_EMAIL: 'tester@example.com',
+    };
+    execFileSync('git', ['init'], { cwd: repo, env: gitEnv });
+    execFileSync('git', ['config', 'user.name', 'Tester'], { cwd: repo });
+    execFileSync('git', ['config', 'user.email', 'tester@example.com'], { cwd: repo });
+    execFileSync('git', ['add', '.'], { cwd: repo, env: gitEnv });
+    execFileSync('git', ['commit', '-m', 'init bot'], { cwd: repo, env: gitEnv });
+
+    const srv = await startStudioServer({ targetDir: repo, port: 0, watch: false });
+    runningServers.push(srv);
+
+    // Modify 01.md -> appears in git status with highlighted diff
+    await writeFile(
+      path.join(repo, 'lore/01.md'),
+      `---\nid: one\nname: One\nkeys: [one]\n---\nUpdated line.\n`,
+      'utf8',
+    );
+
+    const stRes = await fetch(`${srv.url}/api/git/status`);
+    const st = (await stRes.json()) as {
+      isGitRepo: boolean;
+      clean: boolean;
+      changedFiles: Array<{ path: string; diff: { addedCount: number; removedCount: number } }>;
+    };
+    expect(st.isGitRepo).toBe(true);
+    expect(st.clean).toBe(false);
+    expect(st.changedFiles[0]!.path).toBe('lore/01.md');
+    expect(st.changedFiles[0]!.diff.addedCount).toBe(1);
+    expect(st.changedFiles[0]!.diff.removedCount).toBe(1);
+
+    // Atomic commit via API
+    const cmRes = await fetch(`${srv.url}/api/git/commit`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ files: ['lore/01.md'], message: 'feat: update lore 01' }),
+    });
+    expect(cmRes.status).toBe(200);
+    const cmData = (await cmRes.json()) as { commit: { hash: string }; status: { clean: boolean } };
+    expect(cmData.status.clean).toBe(true);
+
+    // Log & commit detail diff
+    const logRes = await fetch(`${srv.url}/api/git/log`);
+    const logData = (await logRes.json()) as { commits: Array<{ hash: string; subject: string }> };
+    expect(logData.commits).toHaveLength(2);
+    expect(logData.commits[0]!.subject).toBe('feat: update lore 01');
+
+    const detailRes = await fetch(`${srv.url}/api/git/commit?hash=${cmData.commit.hash}`);
+    const detail = (await detailRes.json()) as {
+      subject: string;
+      files: Array<{ path: string; diff: { addedCount: number } }>;
+    };
+    expect(detail.subject).toBe('feat: update lore 01');
+    expect(detail.files[0]!.path).toBe('lore/01.md');
+    expect(detail.files[0]!.diff.addedCount).toBe(1);
+  });
+
+  it('initializes a new starter bot workspace and hot-switches between projects', async () => {
+    const cfgDir = await makeTempDir('tome-cfg2-');
+    process.env.TOME_CONFIG_DIR = cfgDir;
+
+    const projA = await makeTempDir('tome-proj-a-');
+    await writeFile(
+      path.join(projA, 'bot.yaml'),
+      `schemaVersion: 1\nkind: card\nid: proj-a\ncard: { name: Project A }\nbuild: { timestamp: fixed:0 }\n`,
+      'utf8',
+    );
+    const projBParent = await makeTempDir('tome-proj-b-parent-');
+    const projB = path.join(projBParent, 'new-bot');
+
+    const srv = await startStudioServer({ targetDir: projA, port: 0, watch: false });
+    runningServers.push(srv);
+    expect(srv.getState().ir?.card.name).toBe('Project A');
+
+    // Init Project B and automatically switch to it
+    const initRes = await fetch(`${srv.url}/api/workspaces/init`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        directory: projB,
+        id: 'starlight',
+        name: '별빛 도시',
+        initGit: false,
+      }),
+    });
+    expect(initRes.status).toBe(200);
+    expect(srv.getState().ir?.card.name).toBe('별빛 도시');
+    expect(srv.getState().workspaceFiles.docs.agentGuides).toContain('AGENTS.md');
+    expect(srv.getState().workspaceFiles.docs.skillDocs).toContain('skills.md');
+
+    // Switch back to Project A
+    const swRes = await fetch(`${srv.url}/api/workspaces/switch`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path: projA }),
+    });
+    expect(swRes.status).toBe(200);
+    expect(srv.getState().ir?.card.name).toBe('Project A');
+
+    // List workspaces shows both
+    const listRes = await fetch(`${srv.url}/api/workspaces`);
+    const listData = (await listRes.json()) as { workspaces: Array<{ name: string; isCurrent: boolean }> };
+    expect(listData.workspaces.map((w) => w.name)).toContain('Project A');
+    expect(listData.workspaces.map((w) => w.name)).toContain('별빛 도시');
+  });
+});
