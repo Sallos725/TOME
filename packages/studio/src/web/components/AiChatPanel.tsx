@@ -58,6 +58,9 @@ export function AiChatPanel({
   const [includeEditProtocol, setIncludeEditProtocol] = useState(
     aiConfig?.includeEditProtocol ?? true,
   );
+  const [includeBuiltInRisuSpec, setIncludeBuiltInRisuSpec] = useState(
+    aiConfig?.includeBuiltInRisuSpec ?? true,
+  );
   const [postHistoryPrompt, setPostHistoryPrompt] = useState(
     aiConfig?.postHistoryPrompt ?? '',
   );
@@ -68,11 +71,13 @@ export function AiChatPanel({
     setCustomSystemPrompt(aiConfig.customSystemPrompt);
     setSystemPromptMode(aiConfig.systemPromptMode);
     setIncludeEditProtocol(aiConfig.includeEditProtocol);
+    setIncludeBuiltInRisuSpec(aiConfig.includeBuiltInRisuSpec ?? true);
     setPostHistoryPrompt(aiConfig.postHistoryPrompt ?? '');
   }, [
     aiConfig?.customSystemPrompt,
     aiConfig?.systemPromptMode,
     aiConfig?.includeEditProtocol,
+    aiConfig?.includeBuiltInRisuSpec,
     aiConfig?.postHistoryPrompt,
   ]);
 
@@ -86,6 +91,7 @@ export function AiChatPanel({
           customSystemPrompt,
           systemPromptMode,
           includeEditProtocol,
+          includeBuiltInRisuSpec,
           postHistoryPrompt,
         }),
       });
@@ -149,6 +155,7 @@ export function AiChatPanel({
           customSystemPrompt,
           systemPromptMode,
           includeEditProtocol,
+          includeBuiltInRisuSpec,
           postHistoryPrompt,
         }),
       });
@@ -304,14 +311,24 @@ export function AiChatPanel({
               <option value="full-raw">{t('aiSystemPromptModeFullRaw')}</option>
             </select>
             {systemPromptMode !== 'full-raw' && (
-              <button
-                type="button"
-                className="toggle-btn"
-                aria-pressed={includeEditProtocol}
-                onClick={() => setIncludeEditProtocol((v) => !v)}
-              >
-                {t('aiEditProtocolToggle')}: {includeEditProtocol ? 'ON' : 'OFF'}
-              </button>
+              <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  className="toggle-btn"
+                  aria-pressed={includeBuiltInRisuSpec}
+                  onClick={() => setIncludeBuiltInRisuSpec((v) => !v)}
+                >
+                  {t('aiBuiltInRisuSpecToggle')}: {includeBuiltInRisuSpec ? 'ON' : 'OFF'}
+                </button>
+                <button
+                  type="button"
+                  className="toggle-btn"
+                  aria-pressed={includeEditProtocol}
+                  onClick={() => setIncludeEditProtocol((v) => !v)}
+                >
+                  {t('aiEditProtocolToggle')}: {includeEditProtocol ? 'ON' : 'OFF'}
+                </button>
+              </div>
             )}
           </div>
 

@@ -712,6 +712,7 @@ export async function startStudioServer(
                 : cfg.customSystemPrompt,
             systemPromptMode: body.systemPromptMode ?? cfg.systemPromptMode,
             includeEditProtocol: body.includeEditProtocol ?? cfg.includeEditProtocol,
+            includeBuiltInRisuSpec: body.includeBuiltInRisuSpec ?? cfg.includeBuiltInRisuSpec,
           });
           const completion = await callAiProvider(
             cfg,

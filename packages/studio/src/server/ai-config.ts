@@ -2,6 +2,7 @@ import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { normalizeTokenizerKind, type TokenizerKind } from '@tome/core';
+import { estimateApproxTokens, TOME_BUILTIN_RISUAI_SPEC } from './risuai-spec.js';
 
 export type AiProviderKind =
   | 'openai-compatible'
@@ -35,6 +36,7 @@ export interface AiStoredConfig {
   customSystemPrompt: string;
   systemPromptMode: SystemPromptMode;
   includeEditProtocol: boolean;
+  includeBuiltInRisuSpec: boolean;
   postHistoryPrompt: string;
   customEndpointFormat: CustomEndpointFormat;
   customHeaders: Record<string, string>;
@@ -62,8 +64,11 @@ export interface AiPublicConfig {
   customSystemPrompt: string;
   systemPromptMode: SystemPromptMode;
   includeEditProtocol: boolean;
+  includeBuiltInRisuSpec: boolean;
   postHistoryPrompt: string;
   defaultFullSystemPromptTemplate: string;
+  builtInRisuSpecText: string;
+  builtInRisuSpecTokens: number;
   customEndpointFormat: CustomEndpointFormat;
   customHeaderKeys: string[];
   customBodyJson: string;
@@ -92,6 +97,7 @@ export interface AiConfigUpdateInput {
   customSystemPrompt?: string;
   systemPromptMode?: SystemPromptMode;
   includeEditProtocol?: boolean;
+  includeBuiltInRisuSpec?: boolean;
   postHistoryPrompt?: string;
   customEndpointFormat?: CustomEndpointFormat;
   /** Pass headers map to replace stored custom headers, or clearCustomHeaders: true */
@@ -320,6 +326,8 @@ export async function loadAiStoredConfig(): Promise<AiStoredConfig> {
       systemPromptMode: normalizePromptMode(parsed.systemPromptMode, 'append'),
       includeEditProtocol:
         typeof parsed.includeEditProtocol === 'boolean' ? parsed.includeEditProtocol : true,
+      includeBuiltInRisuSpec:
+        typeof parsed.includeBuiltInRisuSpec === 'boolean' ? parsed.includeBuiltInRisuSpec : true,
       postHistoryPrompt:
         typeof parsed.postHistoryPrompt === 'string' ? parsed.postHistoryPrompt : '',
       customEndpointFormat: normalizeEndpointFormat(parsed.customEndpointFormat, 'openai'),
@@ -363,6 +371,7 @@ export async function loadAiStoredConfig(): Promise<AiStoredConfig> {
       customSystemPrompt: '',
       systemPromptMode: 'append',
       includeEditProtocol: true,
+      includeBuiltInRisuSpec: true,
       postHistoryPrompt: '',
       customEndpointFormat: 'openai',
       customHeaders: {},
@@ -406,8 +415,11 @@ export function toPublicAiConfig(cfg: AiStoredConfig): AiPublicConfig {
     customSystemPrompt: cfg.customSystemPrompt,
     systemPromptMode: cfg.systemPromptMode,
     includeEditProtocol: cfg.includeEditProtocol,
+    includeBuiltInRisuSpec: cfg.includeBuiltInRisuSpec,
     postHistoryPrompt: cfg.postHistoryPrompt,
     defaultFullSystemPromptTemplate: DEFAULT_FULL_SYSTEM_PROMPT_TEMPLATE,
+    builtInRisuSpecText: TOME_BUILTIN_RISUAI_SPEC,
+    builtInRisuSpecTokens: estimateApproxTokens(TOME_BUILTIN_RISUAI_SPEC),
     customEndpointFormat: cfg.customEndpointFormat,
     customHeaderKeys: Object.keys(cfg.customHeaders),
     customBodyJson: cfg.customBodyJson,
@@ -513,6 +525,10 @@ export async function saveAiConfig(input: AiConfigUpdateInput): Promise<AiPublic
       typeof input.includeEditProtocol === 'boolean'
         ? input.includeEditProtocol
         : existing.includeEditProtocol,
+    includeBuiltInRisuSpec:
+      typeof input.includeBuiltInRisuSpec === 'boolean'
+        ? input.includeBuiltInRisuSpec
+        : existing.includeBuiltInRisuSpec,
     postHistoryPrompt:
       input.postHistoryPrompt !== undefined
         ? input.postHistoryPrompt
