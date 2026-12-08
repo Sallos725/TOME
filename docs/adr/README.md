@@ -18,3 +18,4 @@ TOME의 주요 아키텍처 및 구현 결정을 기록합니다.
 | [0012](./0012-mcp-server-and-local-agent-cli-provider.md) | TOME MCP 서버 (`tome mcp`) 및 Studio Local Agent CLI 프로바이더 | Accepted | 2026-12-08 |
 | [0013](./0013-m3-settings-bpe-tokenizer-import-docs-sync-and-tauri-desktop.md) | M3 통합 설정(Catppuccin Mocha), BPE 토크나이저, 역임포트, Docs Sync 및 Tauri 데스크톱 번들 | Accepted | 2026-12-08 |
 | [0014](./0014-builtin-risuai-core-spec-reference.md) | TOME 내장 RisuAI 핵심 문법 치트시트 (`includeBuiltInRisuSpec`) | Accepted | 2026-12-08 |
+| [0015](./0015-studio-asset-gallery-and-git-native-asset-writeback.md) | Studio 에셋 갤러리 및 Git-Native 에셋 역기록 관리 | Accepted | 2026-12-08 |
