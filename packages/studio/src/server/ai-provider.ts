@@ -11,6 +11,7 @@ import {
   type SystemPromptMode,
   type VertexServiceAccount,
 } from './ai-config.js';
+import { TOME_BUILTIN_RISUAI_SPEC } from './risuai-spec.js';
 
 export interface AiChatMessage {
   role: 'user' | 'assistant';
@@ -32,6 +33,7 @@ export interface SystemPromptOptions {
   customSystemPrompt?: string;
   systemPromptMode?: SystemPromptMode;
   includeEditProtocol?: boolean;
+  includeBuiltInRisuSpec?: boolean;
 }
 
 export const DEFAULT_AUTHORING_PERSONA = [
@@ -81,12 +83,19 @@ export function buildAuthoringSystemPrompt(
   const custom = options.customSystemPrompt?.trim() ?? '';
   const mode: SystemPromptMode = options.systemPromptMode ?? 'append';
   const includeEditProtocol = options.includeEditProtocol ?? true;
+  const includeBuiltInRisuSpec = options.includeBuiltInRisuSpec ?? true;
 
   if (mode === 'full-raw' && custom.length > 0) {
-    if (custom.includes('{{WORKSPACE_CONTEXT}}')) {
-      return custom.split('{{WORKSPACE_CONTEXT}}').join(contextMarkdown);
+    let resolved = custom;
+    if (resolved.includes('{{RISUAI_SPEC}}')) {
+      resolved = resolved
+        .split('{{RISUAI_SPEC}}')
+        .join(includeBuiltInRisuSpec ? TOME_BUILTIN_RISUAI_SPEC : '');
     }
-    return custom;
+    if (resolved.includes('{{WORKSPACE_CONTEXT}}')) {
+      resolved = resolved.split('{{WORKSPACE_CONTEXT}}').join(contextMarkdown);
+    }
+    return resolved;
   }
 
   const sections: string[] = [];
@@ -103,6 +112,10 @@ export function buildAuthoringSystemPrompt(
     if (custom.length > 0) {
       sections.push(`=== USER CUSTOM INSTRUCTIONS ===\n${custom}`);
     }
+  }
+
+  if (includeBuiltInRisuSpec) {
+    sections.push(`=== BUILT-IN RISUAI CORE REFERENCE ===\n${TOME_BUILTIN_RISUAI_SPEC}`);
   }
 
   if (includeEditProtocol) {

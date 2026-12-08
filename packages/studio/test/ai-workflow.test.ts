@@ -205,7 +205,24 @@ build: { timestamp: fixed:0 }
     });
     expect(appended).toContain('TOME AI Authoring Assistant');
     expect(appended).toContain('느와르 문체로만 답해.');
+    expect(appended).toContain('BUILT-IN RISUAI CORE REFERENCE');
+    expect(appended).toContain('@@depth');
     expect(appended).toContain('<<<TOME_EDIT');
+
+    const withoutBuiltInSpec = buildAuthoringSystemPrompt('CTX', {
+      includeBuiltInRisuSpec: false,
+      includeEditProtocol: true,
+    });
+    expect(withoutBuiltInSpec).not.toContain('BUILT-IN RISUAI CORE REFERENCE');
+
+    const fullRawWithSpec = buildAuthoringSystemPrompt('CTX', {
+      customSystemPrompt: 'HEADER\n{{RISUAI_SPEC}}\nFOOTER',
+      systemPromptMode: 'full-raw',
+      includeBuiltInRisuSpec: true,
+    });
+    expect(fullRawWithSpec).toContain('@@depth');
+    expect(fullRawWithSpec).toContain('HEADER');
+    expect(fullRawWithSpec).toContain('FOOTER');
 
     const replaced = buildAuthoringSystemPrompt('CTX', {
       customSystemPrompt: 'You are a terse lore editor.',

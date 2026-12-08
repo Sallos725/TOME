@@ -97,6 +97,8 @@ export function AiSettingsModal({ inline = false, onClose, onUpdated, onToast }:
   const [customSystemPrompt, setCustomSystemPrompt] = useState('');
   const [systemPromptMode, setSystemPromptMode] = useState<SystemPromptMode>('append');
   const [includeEditProtocol, setIncludeEditProtocol] = useState(true);
+  const [includeBuiltInRisuSpec, setIncludeBuiltInRisuSpec] = useState(true);
+  const [showBuiltInSpecPreview, setShowBuiltInSpecPreview] = useState(false);
   const [postHistoryPrompt, setPostHistoryPrompt] = useState('');
 
   // Local Agent CLI fields
@@ -125,6 +127,7 @@ export function AiSettingsModal({ inline = false, onClose, onUpdated, onToast }:
     setCustomSystemPrompt(cfg.customSystemPrompt);
     setSystemPromptMode(cfg.systemPromptMode);
     setIncludeEditProtocol(cfg.includeEditProtocol);
+    setIncludeBuiltInRisuSpec(cfg.includeBuiltInRisuSpec ?? true);
     setPostHistoryPrompt(cfg.postHistoryPrompt ?? '');
     setCliPreset(cfg.cliPreset);
     setCliCommand(cfg.cliCommand);
@@ -211,6 +214,7 @@ export function AiSettingsModal({ inline = false, onClose, onUpdated, onToast }:
           customSystemPrompt,
           systemPromptMode,
           includeEditProtocol,
+          includeBuiltInRisuSpec,
           postHistoryPrompt,
           customEndpointFormat,
           customHeaders: parsedHeaders,
@@ -882,13 +886,36 @@ export function AiSettingsModal({ inline = false, onClose, onUpdated, onToast }:
             </strong>
             <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
               {systemPromptMode !== 'full-raw' && (
+                <>
+                  <button
+                    type="button"
+                    className="toggle-btn"
+                    aria-pressed={includeBuiltInRisuSpec}
+                    onClick={() => preserveScroll(() => setIncludeBuiltInRisuSpec((v) => !v))}
+                  >
+                    {t('aiBuiltInRisuSpecToggle')}
+                    {loaded?.builtInRisuSpecTokens ? ` (~${loaded.builtInRisuSpecTokens}t)` : ''}:{' '}
+                    {includeBuiltInRisuSpec ? 'ON' : 'OFF'}
+                  </button>
+                  <button
+                    type="button"
+                    className="toggle-btn"
+                    aria-pressed={includeEditProtocol}
+                    onClick={() => preserveScroll(() => setIncludeEditProtocol((v) => !v))}
+                  >
+                    {t('aiEditProtocolToggle')}: {includeEditProtocol ? 'ON' : 'OFF'}
+                  </button>
+                </>
+              )}
+              {loaded?.builtInRisuSpecText && (
                 <button
                   type="button"
-                  className="toggle-btn"
-                  aria-pressed={includeEditProtocol}
-                  onClick={() => setIncludeEditProtocol((v) => !v)}
+                  className="btn btn-sm"
+                  onClick={() => preserveScroll(() => setShowBuiltInSpecPreview((v) => !v))}
                 >
-                  {t('aiEditProtocolToggle')}: {includeEditProtocol ? 'ON' : 'OFF'}
+                  {showBuiltInSpecPreview
+                    ? t('aiBuiltInRisuSpecHideBtn')
+                    : t('aiBuiltInRisuSpecPreviewBtn')}
                 </button>
               )}
               <button
@@ -918,6 +945,15 @@ export function AiSettingsModal({ inline = false, onClose, onUpdated, onToast }:
               )}
             </div>
           </div>
+
+          {showBuiltInSpecPreview && loaded?.builtInRisuSpecText && (
+            <pre
+              className="code-block mono"
+              style={{ maxHeight: 220, overflowY: 'auto', marginBottom: 10, fontSize: 11.5 }}
+            >
+              {loaded.builtInRisuSpecText}
+            </pre>
+          )}
 
           <div className="field-group" style={{ marginBottom: 8 }}>
             <label className="field-label">{t('aiSystemPromptModeLabel')}</label>
