@@ -14,6 +14,7 @@ interface BotExplorerProps {
   selection: ActiveSelection;
   onSelect: (sel: ActiveSelection) => void;
   onOpenNewEntry: () => void;
+  onCreateGreeting: () => void;
 }
 
 export function BotExplorer({
@@ -21,6 +22,7 @@ export function BotExplorer({
   selection,
   onSelect,
   onOpenNewEntry,
+  onCreateGreeting,
 }: BotExplorerProps) {
   const { t } = useI18n();
   const [search, setSearch] = useState('');
@@ -131,8 +133,21 @@ export function BotExplorer({
         {/* First Messages */}
         {wf.greetingFiles.length > 0 && (
           <>
-            <div className="nav-section-header">
-              {t('secGreetings')} ({wf.greetingFiles.length})
+            <div
+              className="nav-section-header"
+              style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}
+            >
+              <span>
+                {t('secGreetings')} ({wf.greetingFiles.length})
+              </span>
+              <button
+                type="button"
+                className="btn btn-sm"
+                style={{ padding: '1px 6px', fontSize: 11 }}
+                onClick={onCreateGreeting}
+              >
+                {t('addGreetingBtn')}
+              </button>
             </div>
             {wf.greetingFiles.map((gf, idx) => {
               const name = gf.split('/').pop() ?? gf;

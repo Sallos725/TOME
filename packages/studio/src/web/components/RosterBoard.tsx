@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import type { BotIR } from '@tome/core';
 import { useI18n } from '../i18n.js';
 
@@ -28,6 +28,10 @@ export function RosterBoard({ ir, onSelectEntry }: RosterBoardProps) {
   );
   const [hiddenFolders, setHiddenFolders] = useState<Set<string>>(() => new Set());
   const [search, setSearch] = useState('');
+  const [zoom, setZoom] = useState(1);
+  const [nodeOffsets, setNodeOffsets] = useState<Record<string, { dx: number; dy: number }>>({});
+  const dragRef = useRef<{ uid: string; startX: number; startY: number; origDx: number; origDy: number; moved: boolean } | null>(null);
+  const svgRef = useRef<SVGSVGElement>(null);
 
   const allChecked = hiddenFolders.size === 0;
   const toggleAll = () =>
@@ -89,14 +93,21 @@ export function RosterBoard({ ir, onSelectEntry }: RosterBoardProps) {
     const nodeById = new Map<string, { x: number; y: number }>();
     const edges: Array<{ x1: number; y1: number; x2: number; y2: number; kind: 'folder' | 'link' }> = [];
 
+    const getPos = (uid: string, baseX: number, baseY: number) => {
+      const off = nodeOffsets[uid];
+      return { x: baseX + (off?.dx ?? 0), y: baseY + (off?.dy ?? 0) };
+    };
+
     activeFolders.forEach((f, fIdx) => {
       const angle = (2 * Math.PI * fIdx) / fCount - Math.PI / 2;
-      const hubX = cx + Math.cos(angle) * 145;
-      const hubY = cy + Math.sin(angle) * 110;
+      const hubUid = `hub:${f.id}`;
+      const hubPos = getPos(hubUid, cx + Math.cos(angle) * 145, cy + Math.sin(angle) * 110);
+      const hubX = hubPos.x;
+      const hubY = hubPos.y;
       const color = folderMeta.get(f.id)?.color ?? '#638cff';
 
       nodes.push({
-        uid: `hub:${f.id}`,
+        uid: hubUid,
         id: f.id,
         title: f.name,
         x: hubX,
@@ -109,18 +120,19 @@ export function RosterBoard({ ir, onSelectEntry }: RosterBoardProps) {
       children.forEach((entry, cIdx) => {
         const spread = (2 * Math.PI * cIdx) / Math.max(1, children.length);
         const radius = 58 + (cIdx % 2) * 20;
-        const nx = Math.max(40, Math.min(width - 40, hubX + Math.cos(spread) * radius));
-        const ny = Math.max(24, Math.min(height - 24, hubY + Math.sin(spread) * radius));
+        const baseX = Math.max(40, Math.min(width - 40, hubX + Math.cos(spread) * radius));
+        const baseY = Math.max(24, Math.min(height - 24, hubY + Math.sin(spread) * radius));
+        const pos = getPos(entry.uid, baseX, baseY);
         nodes.push({
           uid: entry.uid,
           id: entry.id,
           title: entry.title,
-          x: nx,
-          y: ny,
+          x: pos.x,
+          y: pos.y,
           color,
         });
-        nodeById.set(entry.id, { x: nx, y: ny });
-        edges.push({ x1: hubX, y1: hubY, x2: nx, y2: ny, kind: 'folder' });
+        nodeById.set(entry.id, pos);
+        edges.push({ x1: hubX, y1: hubY, x2: pos.x, y2: pos.y, kind: 'folder' });
       });
     });
 
@@ -137,7 +149,19 @@ export function RosterBoard({ ir, onSelectEntry }: RosterBoardProps) {
     }
 
     return { width, height, nodes, edges };
-  }, [folders, hiddenFolders, filtered, folderMeta]);
+  }, [folders, hiddenFolders, filtered, folderMeta, nodeOffsets]);
+
+  const toSvgCoords = (clientX: number, clientY: number) => {
+    const svg = svgRef.current;
+    if (!svg) return { x: 0, y: 0 };
+    const rect = svg.getBoundingClientRect();
+    const vbW = graphData.width / zoom;
+    const vbH = graphData.height / zoom;
+    return {
+      x: ((clientX - rect.left) / rect.width) * vbW,
+      y: ((clientY - rect.top) / rect.height) * vbH,
+    };
+  };
 
   return (
     <div>
@@ -182,8 +206,45 @@ export function RosterBoard({ ir, onSelectEntry }: RosterBoardProps) {
 
       {/* Interactive SVG Cluster / Link Map */}
       <div className="card-box">
-        <div className="field-label" style={{ marginBottom: 8 }}>
-          {t('rosterGraphTitle')}
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            marginBottom: 8,
+            flexWrap: 'wrap',
+            gap: 8,
+          }}
+        >
+          <span className="field-label">
+            {t('rosterGraphTitle')} — {t('dragHint')}
+          </span>
+          <div style={{ display: 'flex', gap: 5 }}>
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() => setZoom((z) => Math.min(2.2, +(z + 0.2).toFixed(1)))}
+            >
+              {t('zoomIn')}
+            </button>
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() => setZoom((z) => Math.max(0.6, +(z - 0.2).toFixed(1)))}
+            >
+              {t('zoomOut')}
+            </button>
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() => {
+                setZoom(1);
+                setNodeOffsets({});
+              }}
+            >
+              {t('resetLayout')}
+            </button>
+          </div>
         </div>
         <div
           style={{
@@ -194,8 +255,23 @@ export function RosterBoard({ ir, onSelectEntry }: RosterBoardProps) {
           }}
         >
           <svg
-            viewBox={`0 0 ${graphData.width} ${graphData.height}`}
-            style={{ width: '100%', minHeight: 340, display: 'block' }}
+            ref={svgRef}
+            viewBox={`${(graphData.width - graphData.width / zoom) / 2} ${(graphData.height - graphData.height / zoom) / 2} ${graphData.width / zoom} ${graphData.height / zoom}`}
+            style={{ width: '100%', minHeight: 360, display: 'block', userSelect: 'none' }}
+            onPointerMove={(e) => {
+              const d = dragRef.current;
+              if (!d) return;
+              const cur = toSvgCoords(e.clientX, e.clientY);
+              const dx = d.origDx + (cur.x - d.startX);
+              const dy = d.origDy + (cur.y - d.startY);
+              if (Math.abs(cur.x - d.startX) > 3 || Math.abs(cur.y - d.startY) > 3) {
+                d.moved = true;
+              }
+              setNodeOffsets((prev) => ({ ...prev, [d.uid]: { dx, dy } }));
+            }}
+            onPointerUp={() => {
+              dragRef.current = null;
+            }}
           >
             {graphData.edges.map((ed, idx) => (
               <line
@@ -212,9 +288,21 @@ export function RosterBoard({ ir, onSelectEntry }: RosterBoardProps) {
             {graphData.nodes.map((node) => (
               <g
                 key={node.uid}
-                style={{ cursor: node.isHub ? 'default' : 'pointer' }}
+                style={{ cursor: node.isHub ? 'grab' : 'pointer' }}
+                onPointerDown={(e) => {
+                  const pt = toSvgCoords(e.clientX, e.clientY);
+                  const curOff = nodeOffsets[node.uid] ?? { dx: 0, dy: 0 };
+                  dragRef.current = {
+                    uid: node.uid,
+                    startX: pt.x,
+                    startY: pt.y,
+                    origDx: curOff.dx,
+                    origDy: curOff.dy,
+                    moved: false,
+                  };
+                }}
                 onClick={() => {
-                  if (!node.isHub) onSelectEntry(node.uid);
+                  if (!node.isHub && !dragRef.current?.moved) onSelectEntry(node.uid);
                 }}
               >
                 <circle

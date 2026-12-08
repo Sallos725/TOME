@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BotExplorer, type ActiveSelection } from './components/BotExplorer.js';
+import { CardOverviewEditor } from './components/CardOverviewEditor.js';
 import { EntryEditor } from './components/EntryEditor.js';
 import { LiveDock } from './components/LiveDock.js';
 import { NewEntryModal } from './components/NewEntryModal.js';
 import { ProblemsDrawer } from './components/ProblemsDrawer.js';
+import { RegexFileEditor } from './components/RegexFileEditor.js';
 import { RosterBoard } from './components/RosterBoard.js';
 import { TextFileEditor } from './components/TextFileEditor.js';
 import { useScrollPreservation } from './hooks/useScrollPreservation.js';
@@ -187,6 +189,31 @@ export function App() {
               selection={selection}
               onSelect={setSelection}
               onOpenNewEntry={() => setShowNewEntry(true)}
+              onCreateGreeting={async () => {
+                const nextNum = String(state.workspaceFiles.greetingFiles.length + 1).padStart(
+                  2,
+                  '0',
+                );
+                const filename = window.prompt(t('newGreetingPrompt'), `${nextNum}.md`);
+                if (!filename || !filename.trim()) return;
+                const resp = await fetch('/api/create/greeting', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ filename: filename.trim(), content: '' }),
+                });
+                const data = (await resp.json()) as { ok: boolean; path?: string; error?: string };
+                if (!resp.ok || !data.ok) {
+                  showToast(data.error ?? 'Failed', true);
+                } else if (data.path) {
+                  showToast(`${t('savedToast')} (${data.path})`);
+                  setSelection({
+                    kind: 'file',
+                    path: data.path,
+                    labelKey: 'secGreetings',
+                    title: data.path.split('/').pop(),
+                  });
+                }
+              }}
             />
           )}
 
@@ -198,98 +225,13 @@ export function App() {
                   {t('loadingWorkspace')}
                 </div>
               ) : selection.kind === 'overview' ? (
-                <div>
-                  <div className="card-header">
-                    <h2 className="card-title">📋 {t('overviewTitle')}</h2>
-                  </div>
-
-                  {state.ir && (
-                    <>
-                      <div className="stat-grid">
-                        <div className="stat-card">
-                          <div className="field-label">{t('statEntries')}</div>
-                          <div className="stat-num">{state.ir.lorebook.entries.length}</div>
-                        </div>
-                        <div className="stat-card">
-                          <div className="field-label">{t('statFolders')}</div>
-                          <div className="stat-num">{state.ir.lorebook.folders.length}</div>
-                        </div>
-                        <div className="stat-card">
-                          <div className="field-label">{t('statToggles')}</div>
-                          <div className="stat-num">
-                            {state.ir.toggles.filter((x) => x.key).length}
-                          </div>
-                        </div>
-                        <div className="stat-card">
-                          <div className="field-label">{t('statScripts')}</div>
-                          <div className="stat-num">{state.ir.regex.length}</div>
-                        </div>
-                        <div className="stat-card">
-                          <div className="field-label">{t('statGreetings')}</div>
-                          <div className="stat-num">
-                            {(state.ir.card.firstMes ? 1 : 0) +
-                              state.ir.card.alternateGreetings.length}
-                          </div>
-                        </div>
-                      </div>
-
-                      <div className="card-box">
-                        <table className="data-table">
-                          <tbody>
-                            <tr>
-                              <th style={{ width: 150 }}>{t('metaName')}</th>
-                              <td>{state.ir.card.name}</td>
-                            </tr>
-                            <tr>
-                              <th>{t('metaNickname')}</th>
-                              <td>{state.ir.card.nickname || '—'}</td>
-                            </tr>
-                            <tr>
-                              <th>{t('metaVersion')}</th>
-                              <td>{state.ir.card.version || '—'}</td>
-                            </tr>
-                            <tr>
-                              <th>{t('metaCreator')}</th>
-                              <td>{state.ir.card.creator || '—'}</td>
-                            </tr>
-                            <tr>
-                              <th>{t('metaTags')}</th>
-                              <td>
-                                <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
-                                  {state.ir.card.tags.map((tg) => (
-                                    <span key={tg} className="badge">
-                                      {tg}
-                                    </span>
-                                  ))}
-                                </div>
-                              </td>
-                            </tr>
-                            {state.outputFilenames && (
-                              <tr>
-                                <th>{t('metaOutputs')}</th>
-                                <td className="mono">
-                                  {state.outputFilenames.card} · {state.outputFilenames.lorebook} ·{' '}
-                                  {state.outputFilenames.regex}
-                                </td>
-                              </tr>
-                            )}
-                          </tbody>
-                        </table>
-                      </div>
-
-                      <div className="card-box">
-                        <h3 className="card-title" style={{ marginBottom: 8 }}>
-                          ✨ {t('quickGuideTitle')}
-                        </h3>
-                        <ol style={{ margin: 0, paddingLeft: 18, color: 'var(--text-muted)' }}>
-                          <li style={{ marginBottom: 4 }}>{t('quickGuide1')}</li>
-                          <li style={{ marginBottom: 4 }}>{t('quickGuide2')}</li>
-                          <li>{t('quickGuide3')}</li>
-                        </ol>
-                      </div>
-                    </>
-                  )}
-                </div>
+                <CardOverviewEditor state={state} onSaved={showToast} />
+              ) : selection.kind === 'file' && selection.labelKey === 'itemRegex' ? (
+                <RegexFileEditor
+                  filePath={selection.path}
+                  revision={state.revision}
+                  onSaved={showToast}
+                />
               ) : selection.kind === 'file' ? (
                 <TextFileEditor
                   filePath={selection.path}
@@ -304,6 +246,7 @@ export function App() {
                   entry={selectedEntry}
                   toggles={state.ir?.toggles ?? []}
                   onSaved={showToast}
+                  onDeleted={() => setSelection({ kind: 'overview' })}
                 />
               ) : selection.kind === 'roster' && state.ir ? (
                 <RosterBoard

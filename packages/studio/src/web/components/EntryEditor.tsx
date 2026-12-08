@@ -6,6 +6,7 @@ interface EntryEditorProps {
   entry: EntryIR;
   toggles: ToggleDef[];
   onSaved: (msg: string, isError?: boolean) => void;
+  onDeleted: () => void;
 }
 
 function isForced(entry: EntryIR, field: keyof EntryIR): boolean {
@@ -46,9 +47,10 @@ function isGeneratedEmittedLine(
   return { generated: false };
 }
 
-export function EntryEditor({ entry, toggles, onSaved }: EntryEditorProps) {
+export function EntryEditor({ entry, toggles, onSaved, onDeleted }: EntryEditorProps) {
   const { t } = useI18n();
   const [subTab, setSubTab] = useState<'edit' | 'compare' | 'provenance'>('edit');
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
 
   const [title, setTitle] = useState(entry.title);
   const [keysText, setKeysText] = useState(entry.keys.join(', '));
@@ -70,6 +72,7 @@ export function EntryEditor({ entry, toggles, onSaved }: EntryEditorProps) {
     setUseRegex(entry.useRegex);
     setCaseSensitive(entry.caseSensitive);
     setBody(entry.body);
+    setConfirmingDelete(false);
   }, [entry.uid, entry.title, entry.order, entry.alwaysActive, entry.toggle, entry.body, entry.keys.join(',')]);
 
   const parsedKeys = keysText
@@ -211,6 +214,49 @@ export function EntryEditor({ entry, toggles, onSaved }: EntryEditorProps) {
           >
             {saving ? t('saving') : t('save')}
           </button>
+          {!entry.isSlot && !confirmingDelete && (
+            <button
+              type="button"
+              className="btn btn-sm"
+              style={{ borderColor: 'rgba(239,68,68,0.5)', color: '#fca5a5' }}
+              onClick={() => setConfirmingDelete(true)}
+            >
+              {t('deleteEntry')}
+            </button>
+          )}
+          {confirmingDelete && (
+            <div style={{ display: 'flex', gap: 5, alignItems: 'center' }}>
+              <span style={{ fontSize: 12, color: '#fca5a5' }}>{t('confirmDeleteEntry')}</span>
+              <button
+                type="button"
+                className="btn btn-sm"
+                style={{ background: '#991b1b', borderColor: '#ef4444', color: '#fff' }}
+                onClick={async () => {
+                  const resp = await fetch('/api/delete/entry', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ uid: entry.uid }),
+                  });
+                  const data = (await resp.json()) as { ok: boolean; error?: string };
+                  if (!resp.ok || !data.ok) {
+                    onSaved(data.error ?? 'Delete failed', true);
+                  } else {
+                    onSaved(t('deletedToast'));
+                    onDeleted();
+                  }
+                }}
+              >
+                {t('deleteEntry')}
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => setConfirmingDelete(false)}
+              >
+                {t('cancel')}
+              </button>
+            </div>
+          )}
         </div>
       </div>
 
