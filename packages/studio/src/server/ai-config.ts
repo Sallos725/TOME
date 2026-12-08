@@ -7,11 +7,14 @@ export type AiProviderKind =
   | 'anthropic'
   | 'gemini'
   | 'custom-endpoint'
-  | 'vertex-ai';
+  | 'vertex-ai'
+  | 'local-cli';
 
 export type CustomEndpointFormat = 'openai' | 'anthropic' | 'gemini';
 export type SystemPromptMode = 'append' | 'replace';
 export type VertexAuthMode = 'service-account' | 'api-key';
+export type LocalCliPreset = 'agy' | 'claude' | 'codex' | 'gemini' | 'custom';
+export type LocalCliMode = 'propose-only' | 'direct-edit';
 
 export interface VertexServiceAccount {
   type?: string;
@@ -38,6 +41,11 @@ export interface AiStoredConfig {
   vertexLocation: string;
   vertexAuthMode: VertexAuthMode;
   vertexServiceAccount: VertexServiceAccount | null;
+  cliPreset: LocalCliPreset;
+  cliCommand: string;
+  cliArgs: string;
+  cliMode: LocalCliMode;
+  cliTimeoutSec: number;
 }
 
 export interface AiPublicConfig {
@@ -59,6 +67,11 @@ export interface AiPublicConfig {
   vertexAuthMode: VertexAuthMode;
   hasVertexServiceAccount: boolean;
   vertexClientEmail: string;
+  cliPreset: LocalCliPreset;
+  cliCommand: string;
+  cliArgs: string;
+  cliMode: LocalCliMode;
+  cliTimeoutSec: number;
   configPath: string;
 }
 
@@ -85,6 +98,11 @@ export interface AiConfigUpdateInput {
   /** Raw JSON string of Google Cloud Service Account key file */
   vertexServiceAccountJson?: string;
   clearVertexServiceAccount?: boolean;
+  cliPreset?: LocalCliPreset;
+  cliCommand?: string;
+  cliArgs?: string;
+  cliMode?: LocalCliMode;
+  cliTimeoutSec?: number;
 }
 
 export const DEFAULT_BASE_URLS: Record<AiProviderKind, string> = {
@@ -93,6 +111,7 @@ export const DEFAULT_BASE_URLS: Record<AiProviderKind, string> = {
   gemini: 'https://generativelanguage.googleapis.com/v1beta',
   'custom-endpoint': 'https://your-endpoint.example.com/v1/chat/completions',
   'vertex-ai': '',
+  'local-cli': '',
 };
 
 export const DEFAULT_MODELS: Record<AiProviderKind, string> = {
@@ -101,6 +120,7 @@ export const DEFAULT_MODELS: Record<AiProviderKind, string> = {
   gemini: 'gemini-2.5-pro',
   'custom-endpoint': 'gpt-4o',
   'vertex-ai': 'gemini-2.5-pro',
+  'local-cli': '',
 };
 
 const VALID_PROVIDERS = new Set<AiProviderKind>([
@@ -109,7 +129,18 @@ const VALID_PROVIDERS = new Set<AiProviderKind>([
   'gemini',
   'custom-endpoint',
   'vertex-ai',
+  'local-cli',
 ]);
+
+function normalizeCliPreset(v: unknown, fallback: LocalCliPreset = 'agy'): LocalCliPreset {
+  return v === 'agy' || v === 'claude' || v === 'codex' || v === 'gemini' || v === 'custom'
+    ? v
+    : fallback;
+}
+
+function normalizeCliMode(v: unknown, fallback: LocalCliMode = 'propose-only'): LocalCliMode {
+  return v === 'propose-only' || v === 'direct-edit' ? v : fallback;
+}
 
 function normalizeProvider(v: unknown, fallback: AiProviderKind = 'openai-compatible'): AiProviderKind {
   return typeof v === 'string' && VALID_PROVIDERS.has(v as AiProviderKind)
@@ -274,6 +305,22 @@ export async function loadAiStoredConfig(): Promise<AiStoredConfig> {
           : 'us-central1',
       vertexAuthMode: normalizeVertexAuthMode(parsed.vertexAuthMode, 'service-account'),
       vertexServiceAccount: sa,
+      cliPreset: normalizeCliPreset(parsed.cliPreset, 'agy'),
+      cliCommand:
+        typeof parsed.cliCommand === 'string' && parsed.cliCommand.trim()
+          ? parsed.cliCommand.trim()
+          : normalizeCliPreset(parsed.cliPreset, 'agy') === 'custom'
+            ? ''
+            : normalizeCliPreset(parsed.cliPreset, 'agy'),
+      cliArgs: typeof parsed.cliArgs === 'string' ? parsed.cliArgs : '',
+      cliMode: normalizeCliMode(parsed.cliMode, 'propose-only'),
+      cliTimeoutSec:
+        typeof parsed.cliTimeoutSec === 'number' &&
+        Number.isFinite(parsed.cliTimeoutSec) &&
+        parsed.cliTimeoutSec >= 10 &&
+        parsed.cliTimeoutSec <= 600
+          ? Math.round(parsed.cliTimeoutSec)
+          : 180,
     };
   } catch {
     return {
@@ -292,6 +339,11 @@ export async function loadAiStoredConfig(): Promise<AiStoredConfig> {
       vertexLocation: 'us-central1',
       vertexAuthMode: 'service-account',
       vertexServiceAccount: null,
+      cliPreset: 'agy',
+      cliCommand: 'agy',
+      cliArgs: '',
+      cliMode: 'propose-only',
+      cliTimeoutSec: 180,
     };
   }
 }
@@ -300,13 +352,15 @@ export function toPublicAiConfig(cfg: AiStoredConfig): AiPublicConfig {
   const hasApiKey = cfg.apiKey.trim().length > 0;
   const hasVertexServiceAccount = Boolean(cfg.vertexServiceAccount?.private_key);
   const hasCredentials =
-    cfg.provider === 'vertex-ai'
-      ? cfg.vertexAuthMode === 'service-account'
-        ? hasVertexServiceAccount
-        : hasApiKey
-      : cfg.provider === 'custom-endpoint'
-        ? cfg.baseUrl.trim().length > 0
-        : hasApiKey;
+    cfg.provider === 'local-cli'
+      ? cfg.cliCommand.trim().length > 0
+      : cfg.provider === 'vertex-ai'
+        ? cfg.vertexAuthMode === 'service-account'
+          ? hasVertexServiceAccount
+          : hasApiKey
+        : cfg.provider === 'custom-endpoint'
+          ? cfg.baseUrl.trim().length > 0
+          : hasApiKey;
 
   return {
     provider: cfg.provider,
@@ -327,6 +381,11 @@ export function toPublicAiConfig(cfg: AiStoredConfig): AiPublicConfig {
     vertexAuthMode: cfg.vertexAuthMode,
     hasVertexServiceAccount,
     vertexClientEmail: cfg.vertexServiceAccount?.client_email ?? '',
+    cliPreset: cfg.cliPreset,
+    cliCommand: cfg.cliCommand,
+    cliArgs: cfg.cliArgs,
+    cliMode: cfg.cliMode,
+    cliTimeoutSec: cfg.cliTimeoutSec,
     configPath: getAiConfigFilePath(),
   };
 }
@@ -371,20 +430,36 @@ export async function saveAiConfig(input: AiConfigUpdateInput): Promise<AiPublic
 
   const nextBaseUrl =
     input.baseUrl !== undefined
-      ? input.baseUrl.trim() || (provider === 'vertex-ai' ? '' : DEFAULT_BASE_URLS[provider])
+      ? input.baseUrl.trim() ||
+        (provider === 'vertex-ai' || provider === 'local-cli' ? '' : DEFAULT_BASE_URLS[provider])
       : provider !== existing.provider
         ? DEFAULT_BASE_URLS[provider]
         : existing.baseUrl;
+
+  const nextModel =
+    input.model !== undefined
+      ? input.model.trim() || (provider === 'local-cli' ? '' : DEFAULT_MODELS[provider])
+      : provider !== existing.provider
+        ? DEFAULT_MODELS[provider]
+        : existing.model;
 
   const nextVertexProjectId =
     input.vertexProjectId !== undefined && input.vertexProjectId.trim()
       ? input.vertexProjectId.trim()
       : nextSa?.project_id || existing.vertexProjectId;
 
+  const nextCliPreset = normalizeCliPreset(input.cliPreset, existing.cliPreset);
+  const nextCliCommand =
+    input.cliCommand !== undefined
+      ? input.cliCommand.trim()
+      : nextCliPreset !== existing.cliPreset && nextCliPreset !== 'custom'
+        ? nextCliPreset
+        : existing.cliCommand || (nextCliPreset === 'custom' ? '' : nextCliPreset);
+
   const next: AiStoredConfig = {
     provider,
     baseUrl: nextBaseUrl,
-    model: input.model?.trim() || existing.model || DEFAULT_MODELS[provider],
+    model: nextModel,
     apiKey: nextKey,
     temperature:
       typeof input.temperature === 'number' &&
@@ -413,6 +488,17 @@ export async function saveAiConfig(input: AiConfigUpdateInput): Promise<AiPublic
       input.vertexLocation?.trim() || existing.vertexLocation || 'us-central1',
     vertexAuthMode: normalizeVertexAuthMode(input.vertexAuthMode, existing.vertexAuthMode),
     vertexServiceAccount: nextSa,
+    cliPreset: nextCliPreset,
+    cliCommand: nextCliCommand,
+    cliArgs: input.cliArgs !== undefined ? input.cliArgs : existing.cliArgs,
+    cliMode: normalizeCliMode(input.cliMode, existing.cliMode),
+    cliTimeoutSec:
+      typeof input.cliTimeoutSec === 'number' &&
+      Number.isFinite(input.cliTimeoutSec) &&
+      input.cliTimeoutSec >= 10 &&
+      input.cliTimeoutSec <= 600
+        ? Math.round(input.cliTimeoutSec)
+        : existing.cliTimeoutSec,
   };
 
   const dir = getLocalTomeConfigDir();

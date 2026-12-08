@@ -7,11 +7,13 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   buildAuthoringSystemPrompt,
+  buildLocalCliInvocation,
   buildVertexJwtAssertion,
   callAiProvider,
   computeLineDiff,
   deepMergeJson,
   loadAiStoredConfig,
+  parseCliArgString,
   parseProposedEdits,
   resolveVertexEndpointUrl,
   saveAiConfig,
@@ -348,5 +350,94 @@ build: { timestamp: fixed:0 }
     } finally {
       await new Promise<void>((r) => mockSrv.close(() => r()));
     }
+  });
+
+  it('supports local-cli provider presets (agy/claude/codex/gemini) and safe stdin execution', async () => {
+    expect(parseCliArgString('--effort high --label "hello world"')).toEqual([
+      '--effort',
+      'high',
+      '--label',
+      'hello world',
+    ]);
+
+    const pubAgy = await saveAiConfig({
+      provider: 'local-cli',
+      cliPreset: 'agy',
+      cliMode: 'propose-only',
+      cliArgs: '--effort high',
+    });
+    expect(pubAgy.hasCredentials).toBe(true);
+    expect(pubAgy.cliCommand).toBe('agy');
+
+    const storedAgy = await loadAiStoredConfig();
+    expect(buildLocalCliInvocation(storedAgy)).toEqual({
+      command: 'agy',
+      args: ['-p', '--output-format', 'text', '--mode', 'plan', '--effort', 'high'],
+    });
+    expect(
+      buildLocalCliInvocation({
+        ...storedAgy,
+        cliPreset: 'claude',
+        cliCommand: 'claude',
+        cliMode: 'direct-edit',
+        cliArgs: '',
+      }),
+    ).toEqual({
+      command: 'claude',
+      args: ['-p', '--output-format', 'text', '--permission-mode', 'acceptEdits'],
+    });
+    expect(
+      buildLocalCliInvocation({
+        ...storedAgy,
+        cliPreset: 'codex',
+        cliCommand: 'codex',
+        cliMode: 'propose-only',
+        cliArgs: '',
+      }),
+    ).toEqual({
+      command: 'codex',
+      args: ['exec', '--sandbox', 'read-only', '-'],
+    });
+    expect(
+      buildLocalCliInvocation({
+        ...storedAgy,
+        cliPreset: 'gemini',
+        cliCommand: 'gemini',
+        cliMode: 'propose-only',
+        cliArgs: '',
+      }),
+    ).toEqual({
+      command: 'gemini',
+      args: ['-p', '', '-o', 'text', '--approval-mode', 'plan'],
+    });
+
+    // Live safe spawn using node + temp script as a custom local-cli echoing a TOME_EDIT block
+    const scriptDir = await makeTempDir('tome-cli-script-');
+    const scriptFile = path.join(scriptDir, 'mock-agent.mjs');
+    await writeFile(
+      scriptFile,
+      `import fs from 'node:fs';
+const stdin = fs.readFileSync(0, 'utf8');
+console.log('Handled:' + stdin.includes('SYS_MARKER'));
+console.log('<<<TOME_EDIT path="bot/Style.css">>>');
+console.log('.ok{}');
+console.log('<<<END_TOME_EDIT>>>');
+`,
+      'utf8',
+    );
+    await saveAiConfig({
+      provider: 'local-cli',
+      cliPreset: 'custom',
+      cliCommand: process.execPath,
+      cliArgs: `"${scriptFile}"`,
+      cliMode: 'propose-only',
+      cliTimeoutSec: 30,
+    });
+    const storedCustomCli = await loadAiStoredConfig();
+    const res = await callAiProvider(storedCustomCli, 'SYS_MARKER', [
+      { role: 'user', content: 'update css' },
+    ]);
+    expect(res.replyText).toContain('Handled:true');
+    expect(res.proposedEdits).toEqual([{ path: 'bot/Style.css', content: '.ok{}' }]);
   });
 });

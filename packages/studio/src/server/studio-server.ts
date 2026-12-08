@@ -26,6 +26,7 @@ import {
 import {
   buildAuthoringSystemPrompt,
   callAiProvider,
+  detectInstalledAgentClis,
   testAiConnection,
 } from './ai-provider.js';
 import { computeLineDiff, dryRunProposedEdits, type FileDiffSummary } from './diff.js';
@@ -647,10 +648,16 @@ export async function startStudioServer(
         return;
       }
 
+      if (pathname === '/api/ai/cli-detect' && req.method === 'GET') {
+        const clis = await detectInstalledAgentClis();
+        sendJson(res, 200, { clis });
+        return;
+      }
+
       if (pathname === '/api/ai/test' && req.method === 'POST') {
         try {
           const cfg = await loadAiStoredConfig();
-          const result = await testAiConnection(cfg);
+          const result = await testAiConnection(cfg, { cwd: targetDir });
           sendJson(res, 200, result);
         } catch (err) {
           sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : String(err) });
@@ -700,7 +707,11 @@ export async function startStudioServer(
             cfg,
             systemPrompt,
             Array.isArray(body.messages) ? body.messages : [],
+            { cwd: targetDir },
           );
+          if (cfg.provider === 'local-cli' && cfg.cliMode === 'direct-edit') {
+            await refresh();
+          }
 
           let diffs: FileDiffSummary[] = [];
           let dryRun = null;

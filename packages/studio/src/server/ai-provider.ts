@@ -1,8 +1,13 @@
+import { spawn } from 'node:child_process';
 import { createSign } from 'node:crypto';
+import { constants as fsConstants } from 'node:fs';
+import { access } from 'node:fs/promises';
+import path from 'node:path';
 import {
   parseCustomBodyJson,
   type AiStoredConfig,
   type CustomEndpointFormat,
+  type LocalCliPreset,
   type SystemPromptMode,
   type VertexServiceAccount,
 } from './ai-config.js';
@@ -383,11 +388,264 @@ async function callGeminiFormat(
   };
 }
 
+export interface AiRuntimeContext {
+  cwd?: string;
+}
+
+export interface DetectedAgentCli {
+  preset: Exclude<LocalCliPreset, 'custom'>;
+  command: string;
+  installed: boolean;
+  resolvedPath: string;
+}
+
+/** Safe quote-aware CLI argument splitter (no shell execution). */
+export function parseCliArgString(raw: string): string[] {
+  const args: string[] = [];
+  let cur = '';
+  let quote: '"' | "'" | null = null;
+  for (let i = 0; i < raw.length; i++) {
+    const ch = raw[i]!;
+    if (quote) {
+      if (ch === quote) {
+        quote = null;
+      } else if (ch === '\\' && quote === '"' && i + 1 < raw.length) {
+        cur += raw[++i]!;
+      } else {
+        cur += ch;
+      }
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+    } else if (/\s/.test(ch)) {
+      if (cur.length > 0) {
+        args.push(cur);
+        cur = '';
+      }
+    } else {
+      cur += ch;
+    }
+  }
+  if (cur.length > 0) args.push(cur);
+  return args;
+}
+
+export function buildLocalCliInvocation(cfg: AiStoredConfig): {
+  command: string;
+  args: string[];
+} {
+  const preset = cfg.cliPreset ?? 'agy';
+  const command = (cfg.cliCommand || (preset === 'custom' ? '' : preset)).trim();
+  if (!command) {
+    throw new Error('Local CLI command is required');
+  }
+  const extra = parseCliArgString(cfg.cliArgs ?? '');
+  const model = cfg.model.trim();
+  const isDirect = cfg.cliMode === 'direct-edit';
+
+  switch (preset) {
+    case 'agy':
+      return {
+        command,
+        args: [
+          '-p',
+          '--output-format',
+          'text',
+          '--mode',
+          isDirect ? 'accept-edits' : 'plan',
+          ...(model ? ['--model', model] : []),
+          ...extra,
+        ],
+      };
+    case 'claude':
+      return {
+        command,
+        args: [
+          '-p',
+          '--output-format',
+          'text',
+          '--permission-mode',
+          isDirect ? 'acceptEdits' : 'plan',
+          ...(model ? ['--model', model] : []),
+          ...extra,
+        ],
+      };
+    case 'codex':
+      return {
+        command,
+        args: [
+          'exec',
+          ...(isDirect ? ['--full-auto'] : ['--sandbox', 'read-only']),
+          ...(model ? ['--model', model] : []),
+          ...extra,
+          '-',
+        ],
+      };
+    case 'gemini':
+      return {
+        command,
+        args: [
+          '-p',
+          '',
+          '-o',
+          'text',
+          '--approval-mode',
+          isDirect ? 'auto_edit' : 'plan',
+          ...(model ? ['-m', model] : []),
+          ...extra,
+        ],
+      };
+    case 'custom':
+    default:
+      return {
+        command,
+        args: extra,
+      };
+  }
+}
+
+async function resolveExecutableOnPath(cmd: string): Promise<string> {
+  const pathEnv = process.env.PATH ?? '';
+  const dirs = pathEnv.split(path.delimiter).filter(Boolean);
+  const exts =
+    process.platform === 'win32'
+      ? (process.env.PATHEXT ?? '.EXE;.CMD;.BAT').split(';').filter(Boolean)
+      : [''];
+  for (const dir of dirs) {
+    for (const ext of exts) {
+      const full = path.join(dir, `${cmd}${ext}`);
+      try {
+        await access(full, process.platform === 'win32' ? fsConstants.F_OK : fsConstants.X_OK);
+        return full;
+      } catch {
+        // continue scanning PATH
+      }
+    }
+  }
+  return '';
+}
+
+export async function detectInstalledAgentClis(): Promise<DetectedAgentCli[]> {
+  const presets: Array<Exclude<LocalCliPreset, 'custom'>> = ['agy', 'claude', 'codex', 'gemini'];
+  return Promise.all(
+    presets.map(async (preset) => {
+      const resolvedPath = await resolveExecutableOnPath(preset);
+      return {
+        preset,
+        command: preset,
+        installed: resolvedPath.length > 0,
+        resolvedPath,
+      };
+    }),
+  );
+}
+
+function formatLocalCliStdinPrompt(systemPrompt: string, messages: AiChatMessage[]): string {
+  const transcript = messages
+    .map((m) => `${m.role === 'assistant' ? 'Assistant' : 'User'}:\n${m.content}`)
+    .join('\n\n');
+  return [
+    '=== SYSTEM INSTRUCTIONS ===',
+    systemPrompt,
+    '',
+    '=== CONVERSATION ===',
+    transcript,
+  ].join('\n');
+}
+
+async function callLocalCliProvider(
+  cfg: AiStoredConfig,
+  systemPrompt: string,
+  messages: AiChatMessage[],
+  runtime?: AiRuntimeContext,
+): Promise<AiChatCompletionResult> {
+  const { command, args } = buildLocalCliInvocation(cfg);
+  const stdinText = formatLocalCliStdinPrompt(systemPrompt, messages);
+  const timeoutMs = Math.max(10, Math.min(600, cfg.cliTimeoutSec || 180)) * 1000;
+  const maxBytes = 4 * 1024 * 1024;
+
+  const { stdout, stderr, exitCode, timedOut } = await new Promise<{
+    stdout: string;
+    stderr: string;
+    exitCode: number | null;
+    timedOut: boolean;
+  }>((resolve, reject) => {
+    const child = spawn(command, args, {
+      cwd: runtime?.cwd,
+      shell: false,
+      stdio: ['pipe', 'pipe', 'pipe'],
+    });
+
+    let outLen = 0;
+    let errLen = 0;
+    const outChunks: Buffer[] = [];
+    const errChunks: Buffer[] = [];
+    let timedOutFlag = false;
+
+    const timer = setTimeout(() => {
+      timedOutFlag = true;
+      child.kill('SIGTERM');
+    }, timeoutMs);
+
+    child.stdout.on('data', (chunk: Buffer) => {
+      if (outLen < maxBytes) {
+        outChunks.push(chunk);
+        outLen += chunk.length;
+      }
+    });
+    child.stderr.on('data', (chunk: Buffer) => {
+      if (errLen < maxBytes) {
+        errChunks.push(chunk);
+        errLen += chunk.length;
+      }
+    });
+    child.on('error', (err) => {
+      clearTimeout(timer);
+      reject(new Error(`Failed to spawn local CLI "${command}": ${err.message}`));
+    });
+    child.on('close', (code) => {
+      clearTimeout(timer);
+      resolve({
+        stdout: Buffer.concat(outChunks).toString('utf8'),
+        stderr: Buffer.concat(errChunks).toString('utf8'),
+        exitCode: code,
+        timedOut: timedOutFlag,
+      });
+    });
+
+    child.stdin.on('error', () => {
+      // Ignore EPIPE if CLI exits early before reading all stdin
+    });
+    child.stdin.end(stdinText, 'utf8');
+  });
+
+  if (timedOut) {
+    throw new Error(`Local CLI "${command}" timed out after ${Math.round(timeoutMs / 1000)}s`);
+  }
+  if (exitCode !== 0) {
+    const detail = (stderr || stdout).trim().slice(0, 400);
+    throw new Error(`Local CLI "${command}" exited with code ${exitCode}: ${detail}`);
+  }
+
+  const replyText = stdout.trim();
+  return {
+    replyText,
+    proposedEdits: parseProposedEdits(replyText),
+    model: cfg.model.trim() ? `${command}:${cfg.model.trim()}` : `${command} (${cfg.cliPreset})`,
+  };
+}
+
 export async function callAiProvider(
   cfg: AiStoredConfig,
   systemPrompt: string,
   messages: AiChatMessage[],
+  runtime?: AiRuntimeContext,
 ): Promise<AiChatCompletionResult> {
+  if (cfg.provider === 'local-cli') {
+    return callLocalCliProvider(cfg, systemPrompt, messages, runtime);
+  }
+
   const baseUrl = cfg.baseUrl.replace(/\/+$/, '');
   const customBody = parseCustomBodyJson(cfg.customBodyJson ?? '');
 
@@ -558,12 +816,14 @@ export async function callAiProvider(
 
 export async function testAiConnection(
   cfg: AiStoredConfig,
+  runtime?: AiRuntimeContext,
 ): Promise<{ ok: boolean; model: string; latencyMs: number; message: string }> {
   const start = Date.now();
   const res = await callAiProvider(
     cfg,
     'Reply with exactly OK.',
     [{ role: 'user', content: 'ping' }],
+    runtime,
   );
   return {
     ok: true,
