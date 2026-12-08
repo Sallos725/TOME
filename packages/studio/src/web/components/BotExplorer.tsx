@@ -6,6 +6,7 @@ import { useI18n } from '../i18n.js';
 export type ActiveSelection =
   | { kind: 'overview' }
   | { kind: 'governance' }
+  | { kind: 'git' }
   | {
       kind: 'file';
       path: string;
@@ -311,6 +312,13 @@ export function BotExplorer({
           onClick={() => onSelect({ kind: 'roster' })}
         >
           <span>🕸️ {t('itemRoster')}</span>
+        </button>
+        <button
+          type="button"
+          className={`nav-item ${selection.kind === 'git' ? 'active' : ''}`}
+          onClick={() => onSelect({ kind: 'git' })}
+        >
+          <span>🌿 {t('itemGitPanel')}</span>
         </button>
 
         {/* SSOT · ADR · AI Guides */}

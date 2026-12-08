@@ -4,6 +4,7 @@ import { AiSettingsModal } from './components/AiSettingsModal.js';
 import { BotExplorer, type ActiveSelection } from './components/BotExplorer.js';
 import { CardOverviewEditor } from './components/CardOverviewEditor.js';
 import { EntryEditor } from './components/EntryEditor.js';
+import { GitPanel } from './components/GitPanel.js';
 import { LiveDock } from './components/LiveDock.js';
 import { NewEntryModal } from './components/NewEntryModal.js';
 import { ProblemsDrawer } from './components/ProblemsDrawer.js';
@@ -11,6 +12,7 @@ import { RegexFileEditor } from './components/RegexFileEditor.js';
 import { RosterBoard } from './components/RosterBoard.js';
 import { SsotGovernanceHub } from './components/SsotGovernanceHub.js';
 import { TextFileEditor } from './components/TextFileEditor.js';
+import { WorkspaceSwitcherModal } from './components/WorkspaceSwitcherModal.js';
 import { useScrollPreservation } from './hooks/useScrollPreservation.js';
 import { useStudioState } from './hooks/useStudioState.js';
 import { I18nContext, MESSAGES, type Locale, type MessageKey } from './i18n.js';
@@ -47,6 +49,7 @@ export function App() {
   const [showProblems, setShowProblems] = useState(false);
   const [showNewEntry, setShowNewEntry] = useState(false);
   const [showAiSettings, setShowAiSettings] = useState(false);
+  const [showWorkspaces, setShowWorkspaces] = useState(false);
   const [aiConfig, setAiConfig] = useState<AiPublicConfig | null>(null);
   const [toast, setToast] = useState<{ text: string; isError?: boolean } | null>(null);
 
@@ -146,6 +149,15 @@ export function App() {
                 {state.stale && <span className="badge badge-warn">{t('staleBadge')}</span>}
               </>
             )}
+
+            {/* Project Switcher Button */}
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() => setShowWorkspaces(true)}
+            >
+              {t('projectSwitchBtn')}
+            </button>
 
             {/* AI API Connection Button */}
             <button
@@ -290,6 +302,8 @@ export function App() {
                   onSaved={showToast}
                   onDeleted={() => setSelection({ kind: 'overview' })}
                 />
+              ) : selection.kind === 'git' ? (
+                <GitPanel revision={state.revision} onToast={showToast} />
               ) : selection.kind === 'roster' && state.ir ? (
                 <RosterBoard
                   ir={state.ir}
@@ -370,6 +384,18 @@ export function App() {
           <AiSettingsModal
             onClose={() => setShowAiSettings(false)}
             onUpdated={setAiConfig}
+            onToast={showToast}
+          />
+        )}
+
+        {/* Project / Workspace Switcher Modal */}
+        {showWorkspaces && (
+          <WorkspaceSwitcherModal
+            onClose={() => setShowWorkspaces(false)}
+            onSwitched={() => {
+              setSelection({ kind: 'overview' });
+              void triggerRefresh();
+            }}
             onToast={showToast}
           />
         )}
