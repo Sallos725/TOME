@@ -1,4 +1,4 @@
-export const TOME_CORE_VERSION = '0.1.0';
+export const TOME_CORE_VERSION = '1.0.0';
 
 export * from './types.js';
 export * from './utils.js';
