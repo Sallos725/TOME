@@ -1,0 +1,64 @@
+import type {
+  BotIR,
+  BudgetScenarioReport,
+  Diagnostic,
+  ProbeResult,
+  RegexSimMode,
+  RegexSimResult,
+  RisuHtmlPreviewResult,
+} from '@tome/core';
+
+export interface StudioBuildOutcome {
+  ok: boolean;
+  written?: string[];
+  warnings?: Diagnostic[];
+  error?: string;
+  builtAt: string;
+  revision: number;
+}
+
+export interface StudioWorkspaceState {
+  revision: number;
+  targetDir: string;
+  status: 'valid' | 'invalid';
+  /** True when the current workspace has errors and a previous valid preview is being shown. */
+  stale: boolean;
+  buildEnabled: boolean;
+  diagnostics: Diagnostic[];
+  summary: { error: number; warn: number; info: number };
+  operationalError?: string;
+  /** Latest valid IR (either from current revision or retained stale preview). */
+  ir: BotIR | null;
+  budget: BudgetScenarioReport[];
+  outputFilenames: { card: string; lorebook: string; regex: string } | null;
+  lastBuild: StudioBuildOutcome | null;
+  updatedAt: string;
+}
+
+export interface StudioPreviewRequest {
+  text: string;
+  mode: RegexSimMode;
+  toggles?: Record<string, string>;
+  variables?: Record<string, string>;
+  seed?: number;
+  userName?: string;
+  charName?: string;
+}
+
+export interface StudioPreviewResponse {
+  revision: number;
+  stale: boolean;
+  regex: RegexSimResult;
+  html: RisuHtmlPreviewResult;
+}
+
+export interface StudioProbeResponse {
+  revision: number;
+  stale: boolean;
+  probe: ProbeResult;
+}
+
+export type StudioWsMessage = {
+  type: 'state';
+  payload: StudioWorkspaceState;
+};
