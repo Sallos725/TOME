@@ -18,6 +18,9 @@ import {
 } from '@tome/core';
 import type {
   CreateEntryRequest,
+  CreateGreetingRequest,
+  DeleteEntryRequest,
+  SaveCardMetaRequest,
   SaveEntryRequest,
   SaveFileRequest,
   StudioBuildOutcome,
@@ -35,7 +38,10 @@ import {
 } from './workspace-io.js';
 import {
   createEntryWriteback,
+  createGreetingWriteback,
+  deleteEntryWriteback,
   readWorkspaceTextFile,
+  saveCardMetaWriteback,
   saveEntryWriteback,
   writeWorkspaceTextFile,
 } from './writeback.js';
@@ -376,6 +382,55 @@ export async function startStudioServer(
           const resWrite = await createEntryWriteback(targetDir, state.ir, body);
           const latest = await refresh();
           sendJson(res, 200, { ok: true, ...resWrite, state: latest });
+        } catch (err) {
+          sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : String(err) });
+        }
+        return;
+      }
+
+      if (pathname === '/api/save/card-meta' && req.method === 'POST') {
+        try {
+          const body = (await readJsonBody(req)) as SaveCardMetaRequest;
+          const resWrite = await saveCardMetaWriteback(targetDir, body);
+          const latest = await refresh();
+          sendJson(res, 200, { ok: true, ...resWrite, state: latest });
+        } catch (err) {
+          sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : String(err) });
+        }
+        return;
+      }
+
+      if (pathname === '/api/create/greeting' && req.method === 'POST') {
+        if (!state.ir) {
+          sendJson(res, 409, { ok: false, error: 'No valid workspace IR available' });
+          return;
+        }
+        try {
+          const body = (await readJsonBody(req)) as CreateGreetingRequest;
+          const resWrite = await createGreetingWriteback(
+            targetDir,
+            state.ir,
+            state.workspaceFiles.greetingFiles,
+            body,
+          );
+          const latest = await refresh();
+          sendJson(res, 200, { ok: true, ...resWrite, state: latest });
+        } catch (err) {
+          sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : String(err) });
+        }
+        return;
+      }
+
+      if (pathname === '/api/delete/entry' && req.method === 'POST') {
+        if (!state.ir) {
+          sendJson(res, 409, { ok: false, error: 'No valid workspace IR available' });
+          return;
+        }
+        try {
+          const body = (await readJsonBody(req)) as DeleteEntryRequest;
+          const resDel = await deleteEntryWriteback(targetDir, state.ir, body.uid);
+          const latest = await refresh();
+          sendJson(res, 200, { ok: true, ...resDel, state: latest });
         } catch (err) {
           sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : String(err) });
         }

@@ -109,6 +109,23 @@ export interface SaveFileRequest {
   content: string;
 }
 
+export interface SaveCardMetaRequest {
+  name: string;
+  nickname?: string;
+  version?: string;
+  creator?: string;
+  tags?: string[];
+}
+
+export interface CreateGreetingRequest {
+  filename: string;
+  content: string;
+}
+
+export interface DeleteEntryRequest {
+  uid: string;
+}
+
 export type StudioWsMessage = {
   type: 'state';
   payload: StudioWorkspaceState;

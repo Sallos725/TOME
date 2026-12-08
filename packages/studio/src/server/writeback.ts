@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { parseDocument, stringify } from 'yaml';
 import {
@@ -9,7 +9,12 @@ import {
   type EntryIR,
   type SourceManifestSpec,
 } from '@tome/core';
-import type { CreateEntryRequest, SaveEntryRequest } from './types.js';
+import type {
+  CreateEntryRequest,
+  CreateGreetingRequest,
+  SaveCardMetaRequest,
+  SaveEntryRequest,
+} from './types.js';
 
 export function assertInsideWorkspace(
   targetDir: string,
@@ -471,4 +476,119 @@ export async function createEntryWriteback(
   }
 
   throw new Error(`Creating entries in "${source.format}" sources is not supported`);
+}
+
+/**
+ * Surgically updates `card.*` metadata inside `bot.yaml` while preserving all YAML comments,
+ * formatting, and unrelated manifest sections.
+ */
+export async function saveCardMetaWriteback(
+  targetDir: string,
+  req: SaveCardMetaRequest,
+): Promise<{ path: string }> {
+  if (!req.name || req.name.trim().length === 0) {
+    throw new Error('card.name must be non-empty');
+  }
+  const { absPath, relPath } = assertInsideWorkspace(targetDir, 'bot.yaml');
+  const raw = await readFile(absPath, 'utf8');
+  const doc = parseDocument(raw);
+
+  doc.setIn(['card', 'name'], req.name.trim());
+  if (req.nickname !== undefined) {
+    if (req.nickname.trim().length > 0) doc.setIn(['card', 'nickname'], req.nickname.trim());
+    else doc.deleteIn(['card', 'nickname']);
+  }
+  if (req.version !== undefined) {
+    if (req.version.trim().length > 0) doc.setIn(['card', 'version'], req.version.trim());
+    else doc.deleteIn(['card', 'version']);
+  }
+  if (req.creator !== undefined) {
+    if (req.creator.trim().length > 0) doc.setIn(['card', 'creator'], req.creator.trim());
+    else doc.deleteIn(['card', 'creator']);
+  }
+  if (req.tags !== undefined) {
+    const cleanTags = req.tags.map((s) => s.trim()).filter((s) => s.length > 0);
+    doc.setIn(['card', 'tags'], cleanTags);
+  }
+
+  await writeFile(absPath, doc.toString({ lineWidth: 0 }), 'utf8');
+  return { path: relPath };
+}
+
+/**
+ * Creates a new greeting file inside the directory of configured `card.greetings.files`.
+ */
+export async function createGreetingWriteback(
+  targetDir: string,
+  ir: BotIR,
+  existingGreetingFiles: string[],
+  req: CreateGreetingRequest,
+): Promise<{ path: string }> {
+  const safeName = req.filename.trim();
+  if (!safeName || safeName.includes('/') || safeName.includes('\\') || safeName.includes('..')) {
+    throw new Error('Greeting filename must be a single filename (e.g. 07.md)');
+  }
+  const finalName = safeName.endsWith('.md') ? safeName : `${safeName}.md`;
+
+  let dir = 'bot/first_messages';
+  if (existingGreetingFiles.length > 0) {
+    const first = existingGreetingFiles[0]!;
+    dir = first.includes('/') ? first.slice(0, first.lastIndexOf('/')) : '.';
+  } else if (ir.manifest.card.greetings) {
+    const firstPat = Array.isArray(ir.manifest.card.greetings.files)
+      ? ir.manifest.card.greetings.files[0]!
+      : ir.manifest.card.greetings.files;
+    const norm = normalizeRelPath(firstPat);
+    if (norm.includes('/')) {
+      dir = norm.slice(0, norm.lastIndexOf('/')).replace(/\*.*$/, '').replace(/\/$/, '') || '.';
+    }
+  }
+
+  const relTarget = dir === '.' ? finalName : `${dir}/${finalName}`;
+  const { absPath, relPath } = assertInsideWorkspace(targetDir, relTarget);
+  if (existsSync(absPath)) {
+    throw new Error(`Greeting file "${relPath}" already exists`);
+  }
+  await mkdir(path.dirname(absPath), { recursive: true });
+  await writeFile(absPath, req.content, 'utf8');
+  return { path: relPath };
+}
+
+/**
+ * Deletes an entry safely: removes the file for `frontmatter` sources, or surgically removes
+ * ONLY the `origin.startLine..endLine` block for `heading-blocks` sources.
+ */
+export async function deleteEntryWriteback(
+  targetDir: string,
+  ir: BotIR,
+  uid: string,
+): Promise<{ path: string; deletedFile: boolean }> {
+  const entry = ir.lorebook.entries.find((e) => e.uid === uid);
+  if (!entry) throw new Error(`Entry "${uid}" not found`);
+  if (entry.isSlot) throw new Error('Custom slots cannot be deleted from here; edit bot.yaml');
+  const source = ir.manifest.sources.find((s) => s.id === entry.sourceId);
+  if (!source) throw new Error(`Source "${entry.sourceId}" not found`);
+
+  const { absPath, relPath } = assertInsideWorkspace(targetDir, entry.origin.file);
+  if (source.format === 'frontmatter') {
+    await unlink(absPath);
+    return { path: relPath, deletedFile: true };
+  }
+
+  if (source.format === 'heading-blocks') {
+    const raw = await readFile(absPath, 'utf8');
+    const eol = detectEol(raw);
+    const lines = raw.split(/\r?\n/);
+    const startIdx = entry.origin.startLine - 1;
+    let endIdx = entry.origin.endLine - 1;
+    // Also remove one trailing blank separator line if present
+    if (endIdx + 1 < lines.length && lines[endIdx + 1]!.trim().length === 0) {
+      endIdx++;
+    }
+    const remaining = [...lines.slice(0, startIdx), ...lines.slice(endIdx + 1)];
+    await writeFile(absPath, remaining.join(eol), 'utf8');
+    return { path: relPath, deletedFile: false };
+  }
+
+  throw new Error(`Deleting entries from "${source.format}" sources is not supported`);
 }

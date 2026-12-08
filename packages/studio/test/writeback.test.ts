@@ -176,4 +176,84 @@ Original body.
     expect(createRes.status).toBe(200);
     expect(srv.getState().ir!.lorebook.entries.map((e) => e.id)).toContain('lighthouse');
   });
+
+  it('patches bot.yaml card meta preserving comments, creates greeting, and deletes heading-block surgically', async () => {
+    const root = await makeTempDir();
+    await writeTree(root, {
+      'bot.yaml': `# Top manifest comment
+schemaVersion: 1
+kind: card
+id: meta-test
+card:
+  name: Old Name
+  version: v1
+  greetings:
+    files: greetings/*.md
+    sort: name
+sources:
+  - id: s1
+    files: lore.md
+    format: heading-blocks
+build:
+  timestamp: fixed:0
+`,
+      'greetings/01.md': 'First hello',
+      'lore.md': `## Block One
+<!-- keys: one | order: 500 -->
+\`\`\`markdown
+Keep me.
+\`\`\`
+
+## Block Two
+<!-- keys: two | order: 500 -->
+\`\`\`markdown
+Delete me.
+\`\`\`
+`,
+    });
+
+    const srv = await startStudioServer({ targetDir: root, port: 0, watch: false });
+    runningServers.push(srv);
+
+    // 1. Patch card meta in bot.yaml preserving comment
+    const metaRes = await fetch(`${srv.url}/api/save/card-meta`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: 'New Name',
+        nickname: 'NN',
+        version: 'v2',
+        creator: 'Grant',
+        tags: ['Urban', 'Korean'],
+      }),
+    });
+    expect(metaRes.status).toBe(200);
+    const botYaml = await readFile(path.join(root, 'bot.yaml'), 'utf8');
+    expect(botYaml).toContain('# Top manifest comment');
+    expect(srv.getState().ir!.card.name).toBe('New Name');
+    expect(srv.getState().ir!.card.tags).toEqual(['Urban', 'Korean']);
+
+    // 2. Create a new greeting file
+    const grRes = await fetch(`${srv.url}/api/create/greeting`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ filename: '02.md', content: 'Second greeting!' }),
+    });
+    expect(grRes.status).toBe(200);
+    expect(srv.getState().ir!.card.alternateGreetings).toEqual(['Second greeting!']);
+
+    // 3. Surgically delete Block Two, keeping Block One untouched
+    const blockTwo = srv.getState().ir!.lorebook.entries.find((e) => e.title === 'Block Two')!;
+    const delRes = await fetch(`${srv.url}/api/delete/entry`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ uid: blockTwo.uid }),
+    });
+    expect(delRes.status).toBe(200);
+    const loreAfter = await readFile(path.join(root, 'lore.md'), 'utf8');
+    expect(loreAfter).toContain('## Block One');
+    expect(loreAfter).toContain('Keep me.');
+    expect(loreAfter).not.toContain('## Block Two');
+    expect(srv.getState().ir!.lorebook.entries.map((e) => e.title)).toEqual(['Block One']);
+  });
 });
