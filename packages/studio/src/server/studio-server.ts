@@ -70,6 +70,10 @@ import {
   type ForgeProject,
 } from './forge/forge-store.js';
 import {
+  importSdStudioPresetIntoProject,
+  type SdStudioImportOptions,
+} from './forge/sdstudio-import.js';
+import {
   listBundledRisuReferences,
   loadSelectedBundledRisuReferences,
   readBundledRisuReference,
@@ -1237,6 +1241,33 @@ export async function startStudioServer(
         return;
       }
 
+      if (pathname === '/api/forge/import-sdstudio' && req.method === 'POST') {
+        try {
+          const body = (await readJsonBody(req)) as {
+            rawJson?: string;
+            mode?: 'replace' | 'merge';
+            importGlobalPrompts?: boolean;
+            subdir?: string;
+          };
+          if (!body.rawJson || typeof body.rawJson !== 'string') {
+            sendJson(res, 400, { ok: false, error: 'Missing rawJson payload' });
+            return;
+          }
+          const current = await loadForgeProject(targetDir, state.ir);
+          const opts: SdStudioImportOptions = {
+            mode: body.mode === 'merge' ? 'merge' : 'replace',
+            importGlobalPrompts: body.importGlobalPrompts !== false,
+            subdir: body.subdir,
+          };
+          const imported = importSdStudioPresetIntoProject(current, body.rawJson, opts);
+          const saved = await saveForgeProject(targetDir, imported.project);
+          sendJson(res, 200, { ok: true, summary: imported.summary, project: saved });
+        } catch (err) {
+          sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : String(err) });
+        }
+        return;
+      }
+
       if (pathname === '/api/forge/generate' && req.method === 'POST') {
         const abortCtrl = new AbortController();
         res.on('close', () => {
@@ -1246,6 +1277,7 @@ export async function startStudioServer(
           const body = (await readJsonBody(req)) as {
             sceneId?: string;
             prompt?: string;
+            promptVariants?: string[];
             negativePrompt?: string;
             width?: number;
             height?: number;
@@ -1283,12 +1315,22 @@ export async function startStudioServer(
           const createdDrafts: ForgeDraftItem[] = [];
           let latestProject = project;
 
+          const expandedVariants = Array.isArray(body.promptVariants)
+            ? body.promptVariants
+                .map((v) => expandPromptChunks(v, project.chunks))
+                .filter((v) => v.trim().length > 0)
+            : [];
+
           for (let i = 0; i < count; i++) {
             if (abortCtrl.signal.aborted) break;
+            const promptForIter =
+              expandedVariants.length > 0
+                ? expandedVariants[Math.floor(Math.random() * expandedVariants.length)]!
+                : expandedPrompt;
             const gen = await generateNaiImage(
               resolved.token,
               {
-                prompt: expandedPrompt,
+                prompt: promptForIter,
                 negativePrompt: expandedNegative,
                 modelVersion,
                 width,

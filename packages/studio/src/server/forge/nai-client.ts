@@ -279,7 +279,8 @@ export function padDigitEdgedWeightGroups(text: string): string {
 }
 
 /**
- * Expands `@ChunkName` prompt snippets safely (max depth 5 to prevent cycles).
+ * Expands both `@ChunkName` and SDStudio `<LibraryName.pieceName>` snippets safely
+ * (max depth 5 to prevent cycles) and collapses stray empty commas when a piece is blank.
  */
 export function expandPromptChunks(
   prompt: string,
@@ -296,7 +297,15 @@ export function expandPromptChunks(
   let current = prompt;
   for (let depth = 0; depth < 5; depth++) {
     let replaced = false;
-    current = current.replace(/@([A-Za-z0-9_\-\uAC00-\uD7A3]+)/g, (match, name: string) => {
+    // SDStudio `<Library.piece>` syntax (supports spaces & Korean)
+    current = current.replace(/<([^<>]+)>/g, (match, rawKey: string) => {
+      const val = map.get(rawKey.trim());
+      if (val === undefined) return match;
+      replaced = true;
+      return val;
+    });
+    // TOME / NAI `@ChunkName` syntax
+    current = current.replace(/@([A-Za-z0-9_.\-\uAC00-\uD7A3]+)/g, (match, name: string) => {
       const val = map.get(name);
       if (val === undefined) return match;
       replaced = true;
@@ -304,7 +313,13 @@ export function expandPromptChunks(
     });
     if (!replaced) break;
   }
-  return current;
+
+  // Tidy up stray commas introduced by blank chunks (e.g. "<lib.eyes>, looking at viewer")
+  return current
+    .replace(/^\s*(?:,\s*)+/, '')
+    .replace(/,\s*(?:,\s*)+/g, ', ')
+    .replace(/(?:,\s*)+\s*$/, '')
+    .trim();
 }
 
 export function mergeNaiQualityTags(

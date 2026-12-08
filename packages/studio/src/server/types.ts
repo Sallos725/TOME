@@ -35,6 +35,7 @@ import type {
   ForgePromptChunk,
   ForgeScene,
 } from './forge/forge-store.js';
+import type { SdStudioImportOptions, SdStudioImportSummary } from './forge/sdstudio-import.js';
 
 export interface StudioBuildOutcome {
   ok: boolean;
@@ -256,6 +257,8 @@ export type {
   ForgeProject,
   ForgePromptChunk,
   ForgeScene,
+  SdStudioImportOptions,
+  SdStudioImportSummary,
 };
 
 export type StudioWsMessage = {

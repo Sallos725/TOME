@@ -7,13 +7,16 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { createDeterministicZip } from '@tome/core';
 import {
   buildNaiGeneratePayload,
+  defaultForgeProject,
   expandPromptChunks,
+  importSdStudioPresetIntoProject,
   padDigitEdgedWeightGroups,
   resolveNaiImageEndpoint,
   startStudioServer,
   type ForgeProject,
   type NaiAccountStatus,
   type RunningStudioServer,
+  type SdStudioImportSummary,
 } from '../src/server/index.js';
 
 const tempDirs: string[] = [];
@@ -310,5 +313,85 @@ describe('TOME Asset Forge — NovelAI Client & Payload Builder (ADR-0016)', () 
     const delJson = (await delRes.json()) as { ok: boolean; deleted: number; project: ForgeProject };
     expect(delJson.deleted).toBe(1);
     expect(delJson.project.scenes[0]!.drafts).toHaveLength(1);
+
+    // 7. Verify AI context bundle includes promoted asset name for lorebook/regex authoring
+    const ctxRes = await fetch(`${srv.url}/api/ai-context`);
+    expect(ctxRes.status).toBe(200);
+    const ctxJson = (await ctxRes.json()) as { markdown: string };
+    expect(ctxJson.markdown).toContain('forge_smile');
+    expect(ctxJson.markdown).toContain('assets/portraits/forge_smile.webp');
+
+    // 8. Import SDStudio preset JSON via API (presets + library + multi-slot scenes)
+    const sdJson = JSON.stringify({
+      name: 'Sample80',
+      selectedWorkflow: { workflowType: 'SDImageGen', presetName: '1' },
+      presets: {
+        SDImageGen: [{ name: '1', frontPrompt: '', backPrompt: '', uc: '' }],
+        SDImageGenEasy: [
+          {
+            name: 'easy',
+            frontPrompt: '{artist:foo}, painterly',
+            backPrompt: 'best quality, very aesthetic',
+            uc: 'lowres, bad anatomy',
+          },
+        ],
+      },
+      library: {
+        '에셋봇 프롬프트조각': {
+          name: '에셋봇 프롬프트조각',
+          pieces: [{ name: 'eyes', prompt: '' }],
+        },
+      },
+      scenes: {
+        'acting coy': {
+          name: 'acting coy',
+          resolution: 'portrait',
+          slots: [
+            [
+              { prompt: '<에셋봇 프롬프트조각.eyes>, looking at viewer, blush', enabled: true },
+              { prompt: 'closed eyes, blush, shy', enabled: true },
+            ],
+          ],
+        },
+      },
+    });
+    const impRes = await fetch(`${srv.url}/api/forge/import-sdstudio`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ rawJson: sdJson, mode: 'replace' }),
+    });
+    expect(impRes.status).toBe(200);
+    const impJson = (await impRes.json()) as {
+      ok: boolean;
+      summary: SdStudioImportSummary;
+      project: ForgeProject;
+    };
+    expect(impJson.ok).toBe(true);
+    expect(impJson.summary.importedScenes).toBe(1);
+    expect(impJson.summary.importedChunks).toBe(1);
+    expect(impJson.project.globalPositive).toBe('{artist:foo}, painterly');
+    expect(impJson.project.globalSuffix).toBe('best quality, very aesthetic');
+    expect(impJson.project.globalNegative).toBe('lowres, bad anatomy');
+    expect(impJson.project.scenes[0]!.assetName).toBe('acting_coy');
+    expect(impJson.project.scenes[0]!.slotVariants).toHaveLength(2);
+
+    // Verify blank <에셋봇 프롬프트조각.eyes> collapses stray leading comma cleanly
+    const expandedBlank = expandPromptChunks(
+      impJson.project.scenes[0]!.prompt,
+      impJson.project.chunks,
+    );
+    expect(expandedBlank).toBe('looking at viewer, blush');
+
+    // Verify filled <에셋봇 프롬프트조각.eyes> expands cleanly
+    const expandedFilled = expandPromptChunks(impJson.project.scenes[0]!.prompt, [
+      { name: '에셋봇 프롬프트조각.eyes', content: 'blue eyes, glowing' },
+    ]);
+    expect(expandedFilled).toBe('blue eyes, glowing, looking at viewer, blush');
+
+    // Pure helper sanity check
+    const direct = importSdStudioPresetIntoProject(defaultForgeProject(null), sdJson, {
+      mode: 'merge',
+    });
+    expect(direct.project.scenes.length).toBe(2);
   });
 });

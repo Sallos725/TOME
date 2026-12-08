@@ -39,6 +39,8 @@ export interface ForgeScene {
   name: string;
   characterId?: string;
   prompt: string;
+  /** Optional SDStudio multi-slot variation prompts */
+  slotVariants?: string[];
   negative: string;
   assetName: string;
   subdir: string;
@@ -50,6 +52,8 @@ export interface ForgeScene {
 export interface ForgeProject {
   version: 1;
   globalPositive: string;
+  /** Optional suffix prompt appended after scene prompt (SDStudio backPrompt) */
+  globalSuffix?: string;
   globalNegative: string;
   chunks: ForgePromptChunk[];
   characters: ForgeCharacterPreset[];
@@ -85,6 +89,7 @@ export function defaultForgeProject(ir: BotIR | null): ForgeProject {
   return {
     version: 1,
     globalPositive: '1girl, solo, upper body, looking at viewer, soft lighting, detailed eyes',
+    globalSuffix: '',
     globalNegative: '',
     chunks: [
       { id: 'chunk-style', name: 'Style', content: 'anime coloring, painterly shading, cinematic lighting' },
@@ -172,6 +177,7 @@ export async function loadForgeProject(targetDir: string, ir: BotIR | null): Pro
     return {
       version: 1,
       globalPositive: typeof parsed.globalPositive === 'string' ? parsed.globalPositive : '',
+      globalSuffix: typeof parsed.globalSuffix === 'string' ? parsed.globalSuffix : '',
       globalNegative: typeof parsed.globalNegative === 'string' ? parsed.globalNegative : '',
       chunks: Array.isArray(parsed.chunks) ? parsed.chunks : [],
       characters: Array.isArray(parsed.characters) ? parsed.characters : [],
@@ -191,6 +197,7 @@ export async function saveForgeProject(
   const next: ForgeProject = {
     version: 1,
     globalPositive: project.globalPositive ?? '',
+    globalSuffix: project.globalSuffix ?? '',
     globalNegative: project.globalNegative ?? '',
     chunks: Array.isArray(project.chunks) ? project.chunks : [],
     characters: Array.isArray(project.characters) ? project.characters : [],

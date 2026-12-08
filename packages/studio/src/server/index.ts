@@ -8,6 +8,7 @@ export * from './assets.js';
 export * from './forge/nai-config.js';
 export * from './forge/nai-client.js';
 export * from './forge/forge-store.js';
+export * from './forge/sdstudio-import.js';
 export * from './workspace-io.js';
 export * from './writeback.js';
 export * from './studio-server.js';

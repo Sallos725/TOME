@@ -1746,8 +1746,25 @@ html, body, #root {
 }
 
 .forge-scene-list {
-  width: 225px;
+  width: 235px;
   flex-shrink: 0;
+}
+
+.forge-scene-scroll {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 580px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.forge-variants-bar {
+  padding: 8px 10px;
+  margin-bottom: 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
 }
 
 .forge-scene-item {

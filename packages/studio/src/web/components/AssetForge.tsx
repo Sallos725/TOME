@@ -12,6 +12,7 @@ import type {
   NaiQualityPreset,
   NaiSampler,
   NaiUcPreset,
+  SdStudioImportSummary,
   StudioWorkspaceState,
 } from '../../server/types.js';
 import { useI18n } from '../i18n.js';
@@ -22,11 +23,13 @@ import {
   IconKey,
   IconPlus,
   IconRefresh,
+  IconSearch,
   IconSettings,
   IconSparkles,
   IconStar,
   IconTrash,
   IconTrophy,
+  IconUpload,
   IconWand,
 } from './Icons.js';
 
@@ -76,7 +79,13 @@ function expandChunksPreview(
   let cur = text;
   for (let i = 0; i < 5; i++) {
     let changed = false;
-    cur = cur.replace(/@([A-Za-z0-9_\-\uAC00-\uD7A3]+)/g, (m, name: string) => {
+    cur = cur.replace(/<([^<>]+)>/g, (m, rawKey: string) => {
+      const val = map.get(rawKey.trim());
+      if (val === undefined) return m;
+      changed = true;
+      return val;
+    });
+    cur = cur.replace(/@([A-Za-z0-9_.\-\uAC00-\uD7A3]+)/g, (m, name: string) => {
       const val = map.get(name);
       if (val === undefined) return m;
       changed = true;
@@ -84,7 +93,11 @@ function expandChunksPreview(
     });
     if (!changed) break;
   }
-  return cur;
+  return cur
+    .replace(/^\s*(?:,\s*)+/, '')
+    .replace(/,\s*(?:,\s*)+/g, ', ')
+    .replace(/(?:,\s*)+\s*$/, '')
+    .trim();
 }
 
 function joinPromptParts(parts: Array<string | undefined>): string {
@@ -153,9 +166,13 @@ export function AssetForge({ state, onToast, onOpenAssets }: AssetForgeProps) {
   const [seedInput, setSeedInput] = useState('');
   const [generating, setGenerating] = useState(false);
   const [promoteWebp, setPromoteWebp] = useState(true);
+  const [useRandomVariants, setUseRandomVariants] = useState(true);
+  const [sceneSearch, setSceneSearch] = useState('');
+  const [importingSd, setImportingSd] = useState(false);
   const [promotingId, setPromotingId] = useState<string | null>(null);
   const [selectedDraftFiles, setSelectedDraftFiles] = useState<Set<string>>(() => new Set());
   const abortRef = useRef<AbortController | null>(null);
+  const sdImportInputRef = useRef<HTMLInputElement>(null);
 
   // Setup form drafts
   const [tokenInput, setTokenInput] = useState('');
@@ -250,9 +267,70 @@ export function AssetForge({ state, onToast, onOpenAssets }: AssetForgeProps) {
       project.globalPositive,
       activeChar?.prompt,
       activeScene.prompt,
+      project.globalSuffix,
     ]);
     return expandChunksPreview(joined, project.chunks);
   }, [project, activeChar, activeScene]);
+
+  const filteredScenes = useMemo(() => {
+    if (!project) return [];
+    const q = sceneSearch.trim().toLowerCase();
+    if (!q) return project.scenes;
+    return project.scenes.filter(
+      (sc) =>
+        sc.name.toLowerCase().includes(q) ||
+        sc.assetName.toLowerCase().includes(q) ||
+        sc.prompt.toLowerCase().includes(q),
+    );
+  }, [project, sceneSearch]);
+
+  const handleImportSdStudioFile = async (file: File) => {
+    setImportingSd(true);
+    try {
+      const rawJson = await file.text();
+      const hasManyExisting = (project?.scenes.length ?? 0) > 1;
+      const mode: 'replace' | 'merge' =
+        hasManyExisting &&
+        !window.confirm(
+          locale === 'ko'
+            ? `현재 씬(${project?.scenes.length}개)을 SDStudio 프리셋으로 교체할까요?\n[확인] = 교체 / [취소] = 기존 씬 뒤에 병합`
+            : `Replace current ${project?.scenes.length} scenes with SDStudio preset?\n[OK] = Replace / [Cancel] = Merge`,
+        )
+          ? 'merge'
+          : 'replace';
+
+      const resp = await fetch('/api/forge/import-sdstudio', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ rawJson, mode, importGlobalPrompts: true }),
+      });
+      const data = (await resp.json()) as {
+        ok?: boolean;
+        summary?: SdStudioImportSummary;
+        project?: ForgeProject;
+        error?: string;
+      };
+      if (!resp.ok || !data.ok || !data.project) {
+        onToast(data.error ?? 'SDStudio import failed', true);
+      } else {
+        setProject(data.project);
+        setActiveSceneId(data.project.scenes[0]?.id ?? '');
+        setSelectedDraftFiles(new Set());
+        setTab('scenes');
+        const s = data.summary;
+        onToast(
+          locale === 'ko'
+            ? `SDStudio 프리셋 "${s?.presetName ?? file.name}" 불러옴 — 씬 ${s?.importedScenes ?? 0}개 · 조각 ${s?.importedChunks ?? 0}개`
+            : `Imported SDStudio "${s?.presetName ?? file.name}" — ${s?.importedScenes ?? 0} scenes, ${s?.importedChunks ?? 0} chunks`,
+        );
+      }
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      setImportingSd(false);
+      if (sdImportInputRef.current) sdImportInputRef.current.value = '';
+    }
+  };
 
   const composedNegative = useMemo(() => {
     if (!project || !activeScene) return '';
@@ -353,6 +431,20 @@ export function AssetForge({ state, onToast, onOpenAssets }: AssetForgeProps) {
     setGenerating(true);
     try {
       const parsedSeed = seedInput.trim() ? Number(seedInput.trim()) : undefined;
+      const composedVariants =
+        useRandomVariants && activeScene.slotVariants && activeScene.slotVariants.length > 1
+          ? activeScene.slotVariants.map((variant) =>
+              expandChunksPreview(
+                joinPromptParts([
+                  project.globalPositive,
+                  activeChar?.prompt,
+                  variant,
+                  project.globalSuffix,
+                ]),
+                project.chunks,
+              ),
+            )
+          : undefined;
       const resp = await fetch('/api/forge/generate', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -360,6 +452,7 @@ export function AssetForge({ state, onToast, onOpenAssets }: AssetForgeProps) {
         body: JSON.stringify({
           sceneId: activeScene.id,
           prompt: composedPositive,
+          promptVariants: composedVariants,
           negativePrompt: composedNegative,
           width: activeScene.width,
           height: activeScene.height,
@@ -642,6 +735,16 @@ export function AssetForge({ state, onToast, onOpenAssets }: AssetForgeProps) {
 
   return (
     <div ref={rootRef}>
+      <input
+        ref={sdImportInputRef}
+        type="file"
+        accept=".json,application/json"
+        style={{ display: 'none' }}
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          if (f) void handleImportSdStudioFile(f);
+        }}
+      />
       {/* Header */}
       <div className="card-header">
         <div>
@@ -662,6 +765,28 @@ export function AssetForge({ state, onToast, onOpenAssets }: AssetForgeProps) {
           </h2>
         </div>
         <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+          <button
+            type="button"
+            className="btn btn-sm"
+            disabled={importingSd}
+            onClick={() => sdImportInputRef.current?.click()}
+            title={
+              locale === 'ko'
+                ? 'SDStudio 씬·프롬프트 프리셋 JSON 파일(예: 80종공유용.json)을 그대로 불러옵니다'
+                : 'Import an SDStudio preset JSON file (scenes, front/back prompts, library pieces)'
+            }
+          >
+            <IconUpload size={13} style={{ color: 'var(--accent)' }} />
+            <span>
+              {importingSd
+                ? locale === 'ko'
+                  ? '불러오는 중...'
+                  : 'Importing...'
+                : locale === 'ko'
+                  ? 'SDStudio JSON 불러오기'
+                  : 'Import SDStudio JSON'}
+            </span>
+          </button>
           <button type="button" className="btn btn-sm btn-ghost" onClick={onOpenAssets}>
             <IconImage size={13} />
             <span>
@@ -754,7 +879,7 @@ export function AssetForge({ state, onToast, onOpenAssets }: AssetForgeProps) {
                 <div className="form-grid">
                   <div className="field-group">
                     <label className="field-label">
-                      {locale === 'ko' ? '전역 긍정 프롬프트 (모든 씬 앞에 자동 결합)' : 'Global Positive Prompt'}
+                      {locale === 'ko' ? '전역 앞부분 프롬프트 (Front · 화풍/작가태그)' : 'Global Front Prompt'}
                     </label>
                     <textarea
                       className="textarea mono"
@@ -768,61 +893,98 @@ export function AssetForge({ state, onToast, onOpenAssets }: AssetForgeProps) {
                   </div>
                   <div className="field-group">
                     <label className="field-label">
-                      {locale === 'ko' ? '전역 부정 프롬프트 (UC 추가)' : 'Global Negative Prompt (Extra UC)'}
+                      {locale === 'ko' ? '전역 뒷부분 프롬프트 (Back · 퀄리티/마무리)' : 'Global Back Prompt'}
                     </label>
                     <textarea
                       className="textarea mono"
                       rows={2}
-                      value={project.globalNegative}
+                      value={project.globalSuffix ?? ''}
                       onChange={(e) =>
-                        updateProjectField((p) => ({ ...p, globalNegative: e.target.value }))
+                        updateProjectField((p) => ({ ...p, globalSuffix: e.target.value }))
                       }
-                      placeholder="extra fingers, text, watermark..."
+                      placeholder="colorized, anime, {best quality, very aesthetic}..."
                     />
                   </div>
                 </div>
+                <div className="field-group">
+                  <label className="field-label">
+                    {locale === 'ko' ? '전역 부정 프롬프트 (UC 추가)' : 'Global Negative Prompt (Extra UC)'}
+                  </label>
+                  <textarea
+                    className="textarea mono"
+                    rows={2}
+                    value={project.globalNegative}
+                    onChange={(e) =>
+                      updateProjectField((p) => ({ ...p, globalNegative: e.target.value }))
+                    }
+                    placeholder="extra fingers, text, watermark..."
+                  />
+                </div>
 
-                {/* Chunks */}
+                {/* Chunks (supports both @Chunk and SDStudio <Lib.piece> with inline editing) */}
                 <div>
                   <div className="field-label" style={{ marginBottom: 6 }}>
                     {locale === 'ko'
-                      ? '프롬프트 조각 (@Name 클릭 시 현재 씬에 삽입 · NAI 문법: {강조} [약화] 1.5::가중치:: ||랜덤A|B||)'
-                      : 'Prompt Chunks (click @Name to insert · NAI syntax: {boost} [weaken] 1.5::weight:: ||a|b||)'}
+                      ? '프롬프트 조각 (@Name · SDStudio <라이브러리.조각> 직접 편집 및 클릭 삽입)'
+                      : 'Prompt Chunks (@Name & SDStudio <Lib.piece> — click to insert or edit inline)'}
                   </div>
-                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 8 }}>
-                    {project.chunks.map((ch) => (
-                      <div key={ch.id} className="forge-chunk-pill">
-                        <button
-                          type="button"
-                          className="btn btn-sm btn-ghost"
-                          style={{ padding: '2px 7px', fontSize: 11.5 }}
-                          title={ch.content}
-                          onClick={() => {
-                            if (!activeScene) return;
-                            const nextPrompt = activeScene.prompt.trim()
-                              ? `${activeScene.prompt.trim()}, @${ch.name}`
-                              : `@${ch.name}`;
-                            updateActiveScene({ prompt: nextPrompt });
-                          }}
-                        >
-                          @{ch.name}
-                        </button>
-                        <button
-                          type="button"
-                          className="btn btn-sm btn-ghost"
-                          style={{ padding: '2px 4px', color: 'var(--text-subtle)' }}
-                          aria-label={`Delete @${ch.name}`}
-                          onClick={() =>
-                            updateProjectField((p) => ({
-                              ...p,
-                              chunks: p.chunks.filter((c) => c.id !== ch.id),
-                            }))
-                          }
-                        >
-                          ×
-                        </button>
-                      </div>
-                    ))}
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 5, marginBottom: 8 }}>
+                    {project.chunks.map((ch) => {
+                      const isSdSyntax = ch.name.includes('.');
+                      const tokenText = isSdSyntax ? `<${ch.name}>` : `@${ch.name}`;
+                      return (
+                        <div key={ch.id} className="forge-char-row">
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            style={{ minWidth: 160, justifyContent: 'flex-start' }}
+                            title={locale === 'ko' ? '클릭하여 현재 씬 프롬프트에 삽입' : 'Click to insert into scene'}
+                            onClick={() => {
+                              if (!activeScene) return;
+                              const nextPrompt = activeScene.prompt.trim()
+                                ? `${activeScene.prompt.trim()}, ${tokenText}`
+                                : tokenText;
+                              updateActiveScene({ prompt: nextPrompt });
+                            }}
+                          >
+                            <span className="mono" style={{ fontSize: 11.5 }}>{tokenText}</span>
+                          </button>
+                          <input
+                            type="text"
+                            className="input mono"
+                            style={{ flex: 1, minWidth: 200 }}
+                            value={ch.content}
+                            placeholder={
+                              locale === 'ko'
+                                ? '조각 내용 입력 (비우면 전송 시 자동 생략)'
+                                : 'Piece content (blank = omitted cleanly)'
+                            }
+                            onChange={(e) =>
+                              updateProjectField((p) => ({
+                                ...p,
+                                chunks: p.chunks.map((c) =>
+                                  c.id === ch.id ? { ...c, content: e.target.value } : c,
+                                ),
+                              }))
+                            }
+                          />
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-ghost"
+                            style={{ color: 'var(--text-subtle)' }}
+                            aria-label={`Delete ${tokenText}`}
+                            onClick={() =>
+                              updateProjectField((p) => ({
+                                ...p,
+                                chunks: p.chunks.filter((c) => c.id !== ch.id),
+                              }))
+                            }
+                          >
+                            <IconTrash size={12} />
+                          </button>
+                        </div>
+                      );
+                    })}
                   </div>
                   <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                     <input
@@ -1004,8 +1166,20 @@ export function AssetForge({ state, onToast, onOpenAssets }: AssetForgeProps) {
                 </button>
               </div>
 
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                {project.scenes.map((sc) => {
+              <div className="explorer-search-wrap" style={{ marginBottom: 8 }}>
+                <IconSearch size={13} className="explorer-search-icon" />
+                <input
+                  type="text"
+                  className="input explorer-search-input"
+                  value={sceneSearch}
+                  onChange={(e) => setSceneSearch(e.target.value)}
+                  placeholder={locale === 'ko' ? '씬 검색...' : 'Filter scenes...'}
+                  aria-label="Filter scenes"
+                />
+              </div>
+
+              <div className="forge-scene-scroll">
+                {filteredScenes.map((sc) => {
                   const promotedCount = sc.drafts.filter((d) => d.promotedTo).length;
                   const active = activeScene?.id === sc.id;
                   return (
@@ -1022,6 +1196,9 @@ export function AssetForge({ state, onToast, onOpenAssets }: AssetForgeProps) {
                         <div className="forge-scene-item-title">{sc.name}</div>
                         <div className="mono" style={{ fontSize: 10.5, color: 'var(--text-subtle)' }}>
                           {sc.assetName}
+                          {sc.slotVariants && sc.slotVariants.length > 1
+                            ? ` · ${sc.slotVariants.length}v`
+                            : ''}
                         </div>
                       </div>
                       <div style={{ display: 'flex', gap: 4, alignItems: 'center', flexShrink: 0 }}>
@@ -1142,6 +1319,43 @@ export function AssetForge({ state, onToast, onOpenAssets }: AssetForgeProps) {
                       </button>
                     )}
                   </div>
+
+                  {/* SDStudio Multi-Slot Variations Bar */}
+                  {activeScene.slotVariants && activeScene.slotVariants.length > 1 && (
+                    <div className="forge-variants-bar">
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 6 }}>
+                        <span className="field-label" style={{ margin: 0 }}>
+                          {locale === 'ko'
+                            ? `SDStudio 변형 슬롯 (${activeScene.slotVariants.length}개)`
+                            : `SDStudio Slot Variants (${activeScene.slotVariants.length})`}
+                        </span>
+                        <button
+                          type="button"
+                          className="toggle-btn"
+                          aria-pressed={useRandomVariants}
+                          onClick={() => setUseRandomVariants((v) => !v)}
+                        >
+                          <span>
+                            {locale === 'ko' ? '생성 시 랜덤 변형' : 'Random Variant on Gen'}:{' '}
+                            {useRandomVariants ? 'ON' : 'OFF'}
+                          </span>
+                        </button>
+                      </div>
+                      <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+                        {activeScene.slotVariants.map((variant, idx) => (
+                          <button
+                            key={idx}
+                            type="button"
+                            className={`btn btn-sm ${activeScene.prompt === variant ? 'btn-primary' : 'btn-ghost'}`}
+                            title={variant}
+                            onClick={() => updateActiveScene({ prompt: variant })}
+                          >
+                            #{idx + 1}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
 
                   {/* Scene Prompts */}
                   <div className="field-group" style={{ marginBottom: 8 }}>
