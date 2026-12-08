@@ -1,4 +1,5 @@
 import { readFile } from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import {
   compileProject,
@@ -378,7 +379,7 @@ export async function runCli(argv: string[], io?: Partial<CliIo>): Promise<numbe
           port = Number(parsed.flags['--port'].trim());
         }
         const host =
-          typeof parsed.flags['--host'] === 'string' ? parsed.flags['--host'] : '127.0.0.1';
+          typeof parsed.flags['--host'] === 'string' ? parsed.flags['--host'] : '0.0.0.0';
         const outDir =
           typeof parsed.flags['--out'] === 'string'
             ? path.resolve(cwd, parsed.flags['--out'])
@@ -392,8 +393,24 @@ export async function runCli(argv: string[], io?: Partial<CliIo>): Promise<numbe
           port,
         });
 
-        stdout(`TOME Studio running at ${srv.url}\n`);
-        stdout(`  Target: ${targetDir}\n`);
+        stdout(`TOME Studio running:\n`);
+        if (host === '0.0.0.0' || host === '::') {
+          stdout(`  Local:   http://127.0.0.1:${srv.port}\n`);
+          const ifaces = os.networkInterfaces();
+          const seen = new Set<string>();
+          for (const entries of Object.values(ifaces)) {
+            if (!entries) continue;
+            for (const info of entries) {
+              if (info.family === 'IPv4' && !info.internal && !seen.has(info.address)) {
+                seen.add(info.address);
+                stdout(`  Network: http://${info.address}:${srv.port}\n`);
+              }
+            }
+          }
+        } else {
+          stdout(`  URL:     ${srv.url}\n`);
+        }
+        stdout(`  Target:  ${targetDir}\n`);
         stdout(`  Press Ctrl+C to stop.\n`);
 
         await new Promise<void>((resolve) => {
