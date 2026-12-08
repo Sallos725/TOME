@@ -18,12 +18,14 @@ import {
   IconStar,
   IconTrash,
   IconUpload,
+  IconWand,
   IconX,
 } from './Icons.js';
 
 interface AssetsManagerProps {
   state: StudioWorkspaceState;
   onToast: (msg: string, isError?: boolean) => void;
+  onOpenForge?: () => void;
 }
 
 type FilterType = 'all' | 'image' | 'audio' | 'video' | 'other';
@@ -38,7 +40,7 @@ function assetUrl(relPath: string, rev: number, bust: number): string {
   return `/api/assets/file?path=${encodeURIComponent(relPath)}&v=${rev}-${bust}`;
 }
 
-export function AssetsManager({ state, onToast }: AssetsManagerProps) {
+export function AssetsManager({ state, onToast, onOpenForge }: AssetsManagerProps) {
   const { t, locale } = useI18n();
 
   const [assets, setAssets] = useState<StudioAssetItem[]>([]);
@@ -465,6 +467,12 @@ export function AssetsManager({ state, onToast }: AssetsManagerProps) {
           </p>
         </div>
         <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+          {onOpenForge && (
+            <button type="button" className="btn btn-sm" onClick={onOpenForge}>
+              <IconWand size={13} style={{ color: 'var(--accent)' }} />
+              <span>{t('forgeOpenBtn')}</span>
+            </button>
+          )}
           <button
             type="button"
             className="btn btn-sm"

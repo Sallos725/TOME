@@ -41,6 +41,35 @@ import {
   uploadWorkspaceAsset,
 } from './assets.js';
 import {
+  loadNaiStoredConfig,
+  resolveEffectiveNaiToken,
+  saveNaiConfig,
+  toPublicNaiConfig,
+  type NaiConfigUpdateInput,
+  type NaiModelVersion,
+  type NaiNoiseSchedule,
+  type NaiQualityPreset,
+  type NaiSampler,
+  type NaiUcPreset,
+} from './forge/nai-config.js';
+import {
+  expandPromptChunks,
+  fetchNaiAccountStatus,
+  generateNaiImage,
+  NAI_MODEL_SPECS,
+  type NaiCharacterPromptInput,
+} from './forge/nai-client.js';
+import {
+  deleteForgeDrafts,
+  loadForgeProject,
+  promoteForgeDraftToAsset,
+  readForgeDraftBytes,
+  saveForgeDraft,
+  saveForgeProject,
+  type ForgeDraftItem,
+  type ForgeProject,
+} from './forge/forge-store.js';
+import {
   listBundledRisuReferences,
   loadSelectedBundledRisuReferences,
   readBundledRisuReference,
@@ -426,7 +455,8 @@ export async function startStudioServer(
         if (
           segments.includes('.git') ||
           segments.includes('node_modules') ||
-          segments.includes('dist')
+          segments.includes('dist') ||
+          segments.includes('.tome-forge')
         ) {
           return true;
         }
@@ -1146,6 +1176,236 @@ export async function startStudioServer(
           const latest = await refresh();
           const assets = await listWorkspaceAssets(targetDir, latest.ir);
           sendJson(res, 200, { ok: true, deleted: resDel.deleted, assets, state: latest });
+        } catch (err) {
+          sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : String(err) });
+        }
+        return;
+      }
+
+      // --- TOME Asset Forge (NovelAI Image Generation & Draft Worldcup) ---
+      if (pathname === '/api/forge/config' && req.method === 'GET') {
+        const cfg = await loadNaiStoredConfig();
+        sendJson(res, 200, {
+          config: toPublicNaiConfig(cfg),
+          models: Object.values(NAI_MODEL_SPECS),
+        });
+        return;
+      }
+
+      if (pathname === '/api/forge/config' && req.method === 'POST') {
+        try {
+          const body = (await readJsonBody(req)) as NaiConfigUpdateInput;
+          const pub = await saveNaiConfig(body);
+          sendJson(res, 200, { ok: true, config: pub });
+        } catch (err) {
+          sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : String(err) });
+        }
+        return;
+      }
+
+      if (pathname === '/api/forge/test-token' && req.method === 'POST') {
+        try {
+          const body = (await readJsonBody(req)) as { naiToken?: string };
+          const cfg = await loadNaiStoredConfig();
+          const token = body.naiToken?.trim() || resolveEffectiveNaiToken(cfg).token;
+          const status = await fetchNaiAccountStatus(token);
+          sendJson(res, 200, status);
+        } catch (err) {
+          sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : String(err) });
+        }
+        return;
+      }
+
+      if (pathname === '/api/forge/project' && req.method === 'GET') {
+        try {
+          const project = await loadForgeProject(targetDir, state.ir);
+          sendJson(res, 200, project);
+        } catch (err) {
+          sendJson(res, 500, { error: err instanceof Error ? err.message : String(err) });
+        }
+        return;
+      }
+
+      if (pathname === '/api/forge/project' && req.method === 'POST') {
+        try {
+          const body = (await readJsonBody(req)) as ForgeProject;
+          const saved = await saveForgeProject(targetDir, body);
+          sendJson(res, 200, { ok: true, project: saved });
+        } catch (err) {
+          sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : String(err) });
+        }
+        return;
+      }
+
+      if (pathname === '/api/forge/generate' && req.method === 'POST') {
+        const abortCtrl = new AbortController();
+        res.on('close', () => {
+          if (!res.writableEnded) abortCtrl.abort();
+        });
+        try {
+          const body = (await readJsonBody(req)) as {
+            sceneId?: string;
+            prompt?: string;
+            negativePrompt?: string;
+            width?: number;
+            height?: number;
+            count?: number;
+            seed?: number;
+            modelVersion?: NaiModelVersion;
+            sampler?: NaiSampler;
+            steps?: number;
+            scale?: number;
+            cfgRescale?: number;
+            noiseSchedule?: NaiNoiseSchedule;
+            qualityPreset?: NaiQualityPreset;
+            ucPreset?: NaiUcPreset;
+            varietyPlus?: boolean;
+            transparentBackground?: boolean;
+            characterPrompts?: NaiCharacterPromptInput[];
+          };
+          const cfg = await loadNaiStoredConfig();
+          const resolved = resolveEffectiveNaiToken(cfg);
+          if (!resolved.token) {
+            sendJson(res, 400, { ok: false, error: 'NovelAI API token is not configured' });
+            return;
+          }
+
+          const sceneId = body.sceneId?.trim() || 'scene-default';
+          const count = Math.max(1, Math.min(4, Math.round(Number(body.count ?? 1)) || 1));
+          const project = await loadForgeProject(targetDir, state.ir);
+          const expandedPrompt = expandPromptChunks(body.prompt ?? '', project.chunks);
+          const expandedNegative = expandPromptChunks(body.negativePrompt ?? '', project.chunks);
+
+          const modelVersion = body.modelVersion ?? cfg.modelVersion;
+          const width = Math.max(64, Math.round((Number(body.width ?? cfg.width) || cfg.width) / 64) * 64);
+          const height = Math.max(64, Math.round((Number(body.height ?? cfg.height) || cfg.height) / 64) * 64);
+
+          const createdDrafts: ForgeDraftItem[] = [];
+          let latestProject = project;
+
+          for (let i = 0; i < count; i++) {
+            if (abortCtrl.signal.aborted) break;
+            const gen = await generateNaiImage(
+              resolved.token,
+              {
+                prompt: expandedPrompt,
+                negativePrompt: expandedNegative,
+                modelVersion,
+                width,
+                height,
+                steps: body.steps ?? cfg.steps,
+                scale: body.scale ?? cfg.scale,
+                sampler: body.sampler ?? cfg.sampler,
+                noiseSchedule: body.noiseSchedule ?? cfg.noiseSchedule,
+                cfgRescale: body.cfgRescale ?? cfg.cfgRescale,
+                qualityPreset: body.qualityPreset ?? cfg.qualityPreset,
+                ucPreset: body.ucPreset ?? cfg.ucPreset,
+                varietyPlus: body.varietyPlus ?? cfg.varietyPlus,
+                transparentBackground: body.transparentBackground ?? cfg.transparentBackground,
+                seed: i === 0 && typeof body.seed === 'number' && body.seed > 0 ? body.seed : undefined,
+                characterPrompts: body.characterPrompts,
+              },
+              { signal: abortCtrl.signal },
+            );
+
+            const saved = await saveForgeDraft(targetDir, state.ir, {
+              sceneId,
+              bytes: gen.bytes,
+              seed: gen.seed,
+              modelId: gen.modelId,
+              width,
+              height,
+              finalPrompt: gen.finalPrompt,
+            });
+            createdDrafts.push(saved.draft);
+            latestProject = saved.project;
+          }
+
+          sendJson(res, 200, { ok: true, drafts: createdDrafts, project: latestProject });
+        } catch (err) {
+          sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : String(err) });
+        }
+        return;
+      }
+
+      if (pathname === '/api/forge/draft' && req.method === 'GET') {
+        const sceneId = reqUrl.searchParams.get('sceneId')?.trim() ?? '';
+        const file = reqUrl.searchParams.get('file')?.trim() ?? '';
+        if (!sceneId || !file) {
+          sendJson(res, 400, { error: 'Missing ?sceneId= or ?file= query parameter' });
+          return;
+        }
+        try {
+          const bytes = await readForgeDraftBytes(targetDir, sceneId, file);
+          if (!bytes) {
+            sendJson(res, 404, { error: 'Draft image not found' });
+            return;
+          }
+          res.writeHead(200, {
+            'Content-Type': 'image/png',
+            'Content-Length': String(bytes.byteLength),
+            'Cache-Control': 'no-store',
+          });
+          res.end(bytes);
+        } catch (err) {
+          sendJson(res, 400, { error: err instanceof Error ? err.message : String(err) });
+        }
+        return;
+      }
+
+      if (pathname === '/api/forge/draft/delete' && req.method === 'POST') {
+        try {
+          const body = (await readJsonBody(req)) as {
+            items?: Array<{ sceneId: string; filename: string }>;
+          };
+          if (!Array.isArray(body.items) || body.items.length === 0) {
+            sendJson(res, 400, { ok: false, error: 'Missing items array' });
+            return;
+          }
+          const resDel = await deleteForgeDrafts(targetDir, state.ir, body.items);
+          sendJson(res, 200, { ok: true, ...resDel });
+        } catch (err) {
+          sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : String(err) });
+        }
+        return;
+      }
+
+      if (pathname === '/api/forge/promote' && req.method === 'POST') {
+        try {
+          const sceneId = reqUrl.searchParams.get('sceneId')?.trim() ?? '';
+          const draftFilename = reqUrl.searchParams.get('draftFilename')?.trim() ?? '';
+          const targetFilename = reqUrl.searchParams.get('targetFilename')?.trim() ?? '';
+          const subdir = reqUrl.searchParams.get('subdir')?.trim() || undefined;
+          const setAsIcon =
+            reqUrl.searchParams.get('setAsIcon') === '1' ||
+            reqUrl.searchParams.get('setAsIcon') === 'true';
+
+          if (!sceneId || !draftFilename || !targetFilename) {
+            sendJson(res, 400, {
+              ok: false,
+              error: 'Missing sceneId, draftFilename, or targetFilename query parameter',
+            });
+            return;
+          }
+
+          const bodyBytes = await readBinaryBody(req, 50 * 1024 * 1024);
+          const promoted = await promoteForgeDraftToAsset(targetDir, state.ir, {
+            sceneId,
+            draftFilename,
+            targetFilename,
+            subdir,
+            setAsIcon,
+            overrideBytes: bodyBytes.byteLength > 0 ? bodyBytes : undefined,
+          });
+          const latest = await refresh();
+          const assets = await listWorkspaceAssets(targetDir, latest.ir);
+          sendJson(res, 200, {
+            ok: true,
+            relPath: promoted.relPath,
+            project: promoted.project,
+            assets,
+            state: latest,
+          });
         } catch (err) {
           sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : String(err) });
         }
