@@ -15,3 +15,5 @@ export * from './linter.js';
 export * from './emitters.js';
 export * from './compiler.js';
 export * from './regex-sim.js';
+export * from './rpack.js';
+export * from './risum.js';
