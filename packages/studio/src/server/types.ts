@@ -18,6 +18,24 @@ import type {
 } from './git-service.js';
 import type { InitWorkspaceRequest, WorkspaceListItem } from './workspaces.js';
 import type { AssetMediaType, StudioAssetItem, StudioAssetsListResponse } from './assets.js';
+import type {
+  NaiConfigUpdateInput,
+  NaiModelVersion,
+  NaiNoiseSchedule,
+  NaiPublicConfig,
+  NaiQualityPreset,
+  NaiSampler,
+  NaiUcPreset,
+} from './forge/nai-config.js';
+import type { NaiAccountStatus, NaiModelSpec } from './forge/nai-client.js';
+import type {
+  ForgeCharacterPreset,
+  ForgeDraftItem,
+  ForgeProject,
+  ForgePromptChunk,
+  ForgeScene,
+} from './forge/forge-store.js';
+import type { SdStudioImportOptions, SdStudioImportSummary } from './forge/sdstudio-import.js';
 
 export interface StudioBuildOutcome {
   ok: boolean;
@@ -225,6 +243,22 @@ export type {
   AssetMediaType,
   StudioAssetItem,
   StudioAssetsListResponse,
+  NaiConfigUpdateInput,
+  NaiModelVersion,
+  NaiNoiseSchedule,
+  NaiPublicConfig,
+  NaiQualityPreset,
+  NaiSampler,
+  NaiUcPreset,
+  NaiAccountStatus,
+  NaiModelSpec,
+  ForgeCharacterPreset,
+  ForgeDraftItem,
+  ForgeProject,
+  ForgePromptChunk,
+  ForgeScene,
+  SdStudioImportOptions,
+  SdStudioImportSummary,
 };
 
 export type StudioWsMessage = {

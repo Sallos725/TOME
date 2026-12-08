@@ -858,13 +858,21 @@ export async function buildAiContextBundle(
   const includedFiles: string[] = [];
 
   if (ir) {
+    const assetSummary =
+      ir.assets.length > 0
+        ? ir.assets
+            .slice(0, 150)
+            .map((a) => `${a.name} (${a.relPath}${a.kind === 'icon' ? ', ICON' : ''})`)
+            .join(', ') + (ir.assets.length > 150 ? ` ... (+${ir.assets.length - 150} more)` : '')
+        : '(none)';
     sections.push(
       `# Bot Snapshot: ${ir.card.name}\n` +
         `- ID: \`${ir.manifest.id}\`\n` +
         `- Folders (${ir.lorebook.folders.length}): ${ir.lorebook.folders.map((f) => `${f.id} (${f.name})`).join(', ')}\n` +
         `- Lorebook Entries: ${ir.lorebook.entries.length}\n` +
         `- Toggles: ${ir.toggles.filter((t) => t.key).map((t) => t.key).join(', ') || '(none)'}\n` +
-        `- Regex Scripts: ${ir.regex.length}`,
+        `- Regex Scripts: ${ir.regex.length}\n` +
+        `- Assets (${ir.assets.length}, use {{img::name}} / {{raw::name}}): ${assetSummary}`,
     );
   }
 

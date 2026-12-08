@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { AiPublicConfig } from '../server/types.js';
 import { AiSettingsModal } from './components/AiSettingsModal.js';
+import { AssetForge } from './components/AssetForge.js';
 import { AssetsManager } from './components/AssetsManager.js';
 import { BotExplorer, type ActiveSelection } from './components/BotExplorer.js';
 import { CardOverviewEditor } from './components/CardOverviewEditor.js';
@@ -418,7 +419,17 @@ export function App() {
                   onOpenAssets={() => setSelection({ kind: 'assets' })}
                 />
               ) : selection.kind === 'assets' ? (
-                <AssetsManager state={state} onToast={showToast} />
+                <AssetsManager
+                  state={state}
+                  onToast={showToast}
+                  onOpenForge={() => setSelection({ kind: 'forge' })}
+                />
+              ) : selection.kind === 'forge' ? (
+                <AssetForge
+                  state={state}
+                  onToast={showToast}
+                  onOpenAssets={() => setSelection({ kind: 'assets' })}
+                />
               ) : selection.kind === 'settings' ? (
                 <SettingsView
                   key={selection.tab ?? 'appearance'}
