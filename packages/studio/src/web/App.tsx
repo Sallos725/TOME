@@ -16,6 +16,7 @@ import {
   IconPanelRight,
   IconRefresh,
   IconSettings,
+  IconUpload,
 } from './components/Icons.js';
 import { LiveDock } from './components/LiveDock.js';
 import { NewEntryModal } from './components/NewEntryModal.js';
@@ -25,7 +26,10 @@ import { RosterBoard } from './components/RosterBoard.js';
 import { SettingsView } from './components/SettingsView.js';
 import { SsotGovernanceHub } from './components/SsotGovernanceHub.js';
 import { TextFileEditor } from './components/TextFileEditor.js';
-import { WorkspaceSwitcherModal } from './components/WorkspaceSwitcherModal.js';
+import {
+  WorkspaceSwitcherModal,
+  type WorkspaceModalTab,
+} from './components/WorkspaceSwitcherModal.js';
 import { useScrollPreservation } from './hooks/useScrollPreservation.js';
 import { useStudioState } from './hooks/useStudioState.js';
 import { I18nContext, MESSAGES, type Locale, type MessageKey } from './i18n.js';
@@ -65,6 +69,7 @@ export function App() {
   const [showNewEntry, setShowNewEntry] = useState(false);
   const [showAiSettings, setShowAiSettings] = useState(false);
   const [showWorkspaces, setShowWorkspaces] = useState(false);
+  const [workspaceModalTab, setWorkspaceModalTab] = useState<WorkspaceModalTab>('list');
   const [showExportMenu, setShowExportMenu] = useState(false);
   const exportMenuRef = useRef<HTMLDivElement>(null);
   const [aiConfig, setAiConfig] = useState<AiPublicConfig | null>(null);
@@ -166,7 +171,10 @@ export function App() {
             <button
               type="button"
               className="workspace-pill"
-              onClick={() => setShowWorkspaces(true)}
+              onClick={() => {
+                setWorkspaceModalTab('list');
+                setShowWorkspaces(true);
+              }}
               title={`${state?.targetDir ?? ''} — 클릭하여 프로젝트·Worktree 전환`}
             >
               <span className="workspace-name">
@@ -243,6 +251,24 @@ export function App() {
               {aiConfig?.hasCredentials && (
                 <span className="live-dot ok" style={{ width: 6, height: 6 }} />
               )}
+            </button>
+
+            {/* Import Package (.charx / .module.charx / .risum / .json) */}
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              onClick={() => {
+                setWorkspaceModalTab('import');
+                setShowWorkspaces(true);
+              }}
+              title={
+                locale === 'ko'
+                  ? '기존 .charx / .module.charx / .risum / V3 .json 파일 가져오기'
+                  : 'Import existing .charx / .module.charx / .risum / V3 .json'
+              }
+            >
+              <IconUpload size={14} />
+              <span>{locale === 'ko' ? '가져오기' : 'Import'}</span>
             </button>
 
             {/* Unified Export & Build Dropdown */}
@@ -543,9 +569,10 @@ export function App() {
           />
         )}
 
-        {/* Project / Workspace Switcher Modal */}
+        {/* Project / Workspace Switcher & Package Importer Modal */}
         {showWorkspaces && (
           <WorkspaceSwitcherModal
+            initialTab={workspaceModalTab}
             onClose={() => setShowWorkspaces(false)}
             onSwitched={() => {
               setSelection({ kind: 'overview' });
