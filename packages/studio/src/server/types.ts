@@ -17,6 +17,7 @@ import type {
   GitStatusResponse,
 } from './git-service.js';
 import type { InitWorkspaceRequest, WorkspaceListItem } from './workspaces.js';
+import type { AssetMediaType, StudioAssetItem, StudioAssetsListResponse } from './assets.js';
 
 export interface StudioBuildOutcome {
   ok: boolean;
@@ -221,6 +222,9 @@ export type {
   GitStatusResponse,
   InitWorkspaceRequest,
   WorkspaceListItem,
+  AssetMediaType,
+  StudioAssetItem,
+  StudioAssetsListResponse,
 };
 
 export type StudioWsMessage = {

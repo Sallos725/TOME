@@ -32,6 +32,15 @@ import {
   testAiConnection,
 } from './ai-provider.js';
 import {
+  deleteWorkspaceAssets,
+  getAssetMimeType,
+  isAllowedAssetPath,
+  listWorkspaceAssets,
+  renameWorkspaceAsset,
+  setWorkspaceIcon,
+  uploadWorkspaceAsset,
+} from './assets.js';
+import {
   listBundledRisuReferences,
   loadSelectedBundledRisuReferences,
   readBundledRisuReference,
@@ -1006,6 +1015,137 @@ export async function startStudioServer(
           const nextState = await switchWorkspace(imported.path);
           const workspaces = await listWorkspaces(targetDir);
           sendJson(res, 200, { ok: true, imported, state: nextState, workspaces });
+        } catch (err) {
+          sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : String(err) });
+        }
+        return;
+      }
+
+      // --- Git-Native Asset Gallery & Manager APIs ---
+      if (pathname === '/api/assets' && req.method === 'GET') {
+        try {
+          const list = await listWorkspaceAssets(targetDir, state.ir);
+          sendJson(res, 200, list);
+        } catch (err) {
+          sendJson(res, 500, { error: err instanceof Error ? err.message : String(err) });
+        }
+        return;
+      }
+
+      if (pathname === '/api/assets/file' && req.method === 'GET') {
+        const relParam = reqUrl.searchParams.get('path')?.trim() ?? '';
+        if (!relParam) {
+          sendJson(res, 400, { error: 'Missing ?path= query parameter' });
+          return;
+        }
+        try {
+          const { absPath, relPath } = assertInsideWorkspace(targetDir, relParam);
+          if (!isAllowedAssetPath(relPath, state.ir)) {
+            sendJson(res, 403, { error: `Path "${relPath}" is not a workspace asset` });
+            return;
+          }
+          if (!existsSync(absPath)) {
+            sendJson(res, 404, { error: `Asset "${relPath}" not found` });
+            return;
+          }
+          const bytes = await readFile(absPath);
+          res.writeHead(200, {
+            'Content-Type': getAssetMimeType(relPath),
+            'Content-Length': String(bytes.byteLength),
+            'Cache-Control': 'no-store',
+          });
+          res.end(bytes);
+        } catch (err) {
+          sendJson(res, 400, { error: err instanceof Error ? err.message : String(err) });
+        }
+        return;
+      }
+
+      if (pathname === '/api/assets/upload' && req.method === 'POST') {
+        try {
+          const filename = reqUrl.searchParams.get('filename')?.trim() ?? '';
+          const subdir = reqUrl.searchParams.get('subdir')?.trim() || undefined;
+          const setAsIcon =
+            reqUrl.searchParams.get('setAsIcon') === '1' ||
+            reqUrl.searchParams.get('setAsIcon') === 'true';
+          const replacePath = reqUrl.searchParams.get('replacePath')?.trim() || undefined;
+          if (!filename && !replacePath) {
+            sendJson(res, 400, { ok: false, error: 'Missing ?filename= or ?replacePath= query parameter' });
+            return;
+          }
+          const bytes = await readBinaryBody(req, 50 * 1024 * 1024);
+          const uploaded = await uploadWorkspaceAsset(targetDir, state.ir, {
+            filename: filename || path.basename(replacePath ?? 'asset.bin'),
+            bytes,
+            subdir,
+            setAsIcon,
+            replacePath,
+          });
+          const latest = await refresh();
+          const assets = await listWorkspaceAssets(targetDir, latest.ir);
+          sendJson(res, 200, { ok: true, relPath: uploaded.relPath, assets, state: latest });
+        } catch (err) {
+          sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : String(err) });
+        }
+        return;
+      }
+
+      if (pathname === '/api/assets/set-icon' && req.method === 'POST') {
+        try {
+          const body = (await readJsonBody(req)) as { path?: string };
+          if (!body.path) {
+            sendJson(res, 400, { ok: false, error: 'Missing asset path' });
+            return;
+          }
+          const resIcon = await setWorkspaceIcon(targetDir, state.ir, body.path);
+          const latest = await refresh();
+          const assets = await listWorkspaceAssets(targetDir, latest.ir);
+          sendJson(res, 200, { ok: true, iconPath: resIcon.iconPath, assets, state: latest });
+        } catch (err) {
+          sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : String(err) });
+        }
+        return;
+      }
+
+      if (pathname === '/api/assets/rename' && req.method === 'POST') {
+        try {
+          const body = (await readJsonBody(req)) as { fromPath?: string; newFilename?: string };
+          if (!body.fromPath || !body.newFilename) {
+            sendJson(res, 400, { ok: false, error: 'Missing fromPath or newFilename' });
+            return;
+          }
+          const resRename = await renameWorkspaceAsset(
+            targetDir,
+            state.ir,
+            body.fromPath,
+            body.newFilename,
+          );
+          const latest = await refresh();
+          const assets = await listWorkspaceAssets(targetDir, latest.ir);
+          sendJson(res, 200, {
+            ok: true,
+            fromPath: resRename.fromPath,
+            toPath: resRename.toPath,
+            assets,
+            state: latest,
+          });
+        } catch (err) {
+          sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : String(err) });
+        }
+        return;
+      }
+
+      if (pathname === '/api/assets/delete' && req.method === 'POST') {
+        try {
+          const body = (await readJsonBody(req)) as { paths?: string[] };
+          if (!Array.isArray(body.paths) || body.paths.length === 0) {
+            sendJson(res, 400, { ok: false, error: 'Missing paths array' });
+            return;
+          }
+          const resDel = await deleteWorkspaceAssets(targetDir, state.ir, body.paths);
+          const latest = await refresh();
+          const assets = await listWorkspaceAssets(targetDir, latest.ir);
+          sendJson(res, 200, { ok: true, deleted: resDel.deleted, assets, state: latest });
         } catch (err) {
           sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : String(err) });
         }

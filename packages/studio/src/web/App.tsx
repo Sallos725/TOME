@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { AiPublicConfig } from '../server/types.js';
 import { AiSettingsModal } from './components/AiSettingsModal.js';
+import { AssetsManager } from './components/AssetsManager.js';
 import { BotExplorer, type ActiveSelection } from './components/BotExplorer.js';
 import { CardOverviewEditor } from './components/CardOverviewEditor.js';
 import { DocsSyncMatrix } from './components/DocsSyncMatrix.js';
@@ -411,7 +412,13 @@ export function App() {
                   {t('loadingWorkspace')}
                 </div>
               ) : selection.kind === 'overview' ? (
-                <CardOverviewEditor state={state} onSaved={showToast} />
+                <CardOverviewEditor
+                  state={state}
+                  onSaved={showToast}
+                  onOpenAssets={() => setSelection({ kind: 'assets' })}
+                />
+              ) : selection.kind === 'assets' ? (
+                <AssetsManager state={state} onToast={showToast} />
               ) : selection.kind === 'settings' ? (
                 <SettingsView
                   key={selection.tab ?? 'appearance'}

@@ -12,6 +12,7 @@ import {
   IconFolderOpen,
   IconGitBranch,
   IconGlobe,
+  IconImage,
   IconMail,
   IconMessage,
   IconNetwork,
@@ -29,6 +30,7 @@ import {
 
 export type ActiveSelection =
   | { kind: 'overview' }
+  | { kind: 'assets' }
   | { kind: 'governance' }
   | { kind: 'git' }
   | {
@@ -186,6 +188,17 @@ export function BotExplorer({
             </span>
           </button>
         )}
+        <button
+          type="button"
+          className={`nav-item ${selection.kind === 'assets' ? 'active' : ''}`}
+          onClick={() => onSelect({ kind: 'assets' })}
+        >
+          <span className="nav-item-label">
+            <IconImage size={14} />
+            <span className="nav-entry-title">{t('itemAssets')}</span>
+          </span>
+          <span className="badge">{ir?.assets.length ?? 0}</span>
+        </button>
         <button
           type="button"
           className={`nav-item ${selection.kind === 'settings' ? 'active' : ''}`}

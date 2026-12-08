@@ -1,15 +1,16 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { StudioWorkspaceState } from '../../server/types.js';
 import { useI18n } from '../i18n.js';
-import { IconOverview, IconSparkles } from './Icons.js';
+import { IconImage, IconOverview, IconSparkles, IconUpload } from './Icons.js';
 
 interface CardOverviewEditorProps {
   state: StudioWorkspaceState;
   onSaved: (msg: string, isError?: boolean) => void;
+  onOpenAssets: () => void;
 }
 
-export function CardOverviewEditor({ state, onSaved }: CardOverviewEditorProps) {
-  const { t } = useI18n();
+export function CardOverviewEditor({ state, onSaved, onOpenAssets }: CardOverviewEditorProps) {
+  const { t, locale } = useI18n();
   const ir = state.ir;
 
   const [name, setName] = useState(ir?.card.name ?? '');
@@ -18,6 +19,9 @@ export function CardOverviewEditor({ state, onSaved }: CardOverviewEditorProps) 
   const [creator, setCreator] = useState(ir?.card.creator ?? '');
   const [tagsText, setTagsText] = useState((ir?.card.tags ?? []).join(', '));
   const [saving, setSaving] = useState(false);
+  const [uploadingIcon, setUploadingIcon] = useState(false);
+  const [iconBust, setIconBust] = useState(0);
+  const iconFileRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (!ir) return;
@@ -87,8 +91,58 @@ export function CardOverviewEditor({ state, onSaved }: CardOverviewEditorProps) 
 
   if (!ir) return null;
 
+  const iconRelPath =
+    (ir.manifest.kind === 'module'
+      ? ir.manifest.module?.icon ?? ir.manifest.assets?.icon
+      : ir.manifest.assets?.icon) ??
+    ir.assets.find((a) => a.kind === 'icon')?.relPath ??
+    null;
+
+  const handleUploadIcon = async (file: File) => {
+    setUploadingIcon(true);
+    try {
+      const params = new URLSearchParams({
+        filename: file.name,
+        subdir: 'icon',
+        setAsIcon: '1',
+      });
+      const bytes = await file.arrayBuffer();
+      const resp = await fetch(`/api/assets/upload?${params.toString()}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/octet-stream' },
+        body: bytes,
+      });
+      const data = (await resp.json()) as { ok?: boolean; relPath?: string; error?: string };
+      if (!resp.ok || !data.ok) {
+        onSaved(data.error ?? 'Icon upload failed', true);
+      } else {
+        setIconBust((n) => n + 1);
+        onSaved(
+          locale === 'ko'
+            ? `대표 아이콘을 설정했습니다 (${data.relPath ?? file.name})`
+            : `Updated main icon (${data.relPath ?? file.name})`,
+        );
+      }
+    } catch (err) {
+      onSaved(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      setUploadingIcon(false);
+      if (iconFileRef.current) iconFileRef.current.value = '';
+    }
+  };
+
   return (
     <div>
+      <input
+        ref={iconFileRef}
+        type="file"
+        accept="image/*"
+        style={{ display: 'none' }}
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          if (f) void handleUploadIcon(f);
+        }}
+      />
       <div className="card-header">
         <h2 className="card-title">
           <IconOverview size={16} style={{ color: 'var(--accent)' }} />
@@ -121,6 +175,58 @@ export function CardOverviewEditor({ state, onSaved }: CardOverviewEditorProps) 
         </div>
       </div>
 
+      {/* Card Portrait / Icon Hero */}
+      <div className="card-box overview-hero">
+        <button
+          type="button"
+          className={`overview-icon-box ${iconRelPath ? 'asset-checkerboard' : ''}`}
+          onClick={onOpenAssets}
+          title={t('assetsOpenGalleryBtn')}
+        >
+          {iconRelPath ? (
+            <img
+              src={`/api/assets/file?path=${encodeURIComponent(iconRelPath)}&v=${state.revision}-${iconBust}`}
+              alt={ir.card.name}
+              className="overview-icon-img"
+            />
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4, color: 'var(--text-subtle)' }}>
+              <IconImage size={24} />
+              <span style={{ fontSize: 10 }}>ICON</span>
+            </div>
+          )}
+        </button>
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <div style={{ fontSize: 16, fontWeight: 700, marginBottom: 3 }}>
+            {ir.card.name || '(Unnamed)'}
+          </div>
+          <div className="mono" style={{ fontSize: 11.5, color: 'var(--text-muted)', marginBottom: 10 }}>
+            {iconRelPath ? iconRelPath : t('assetsNoIconHint')} · {ir.assets.length} {t('statAssets')}
+          </div>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              className="btn btn-sm"
+              disabled={uploadingIcon}
+              onClick={() => iconFileRef.current?.click()}
+            >
+              <IconUpload size={13} />
+              <span>{uploadingIcon ? t('assetsUploading') : t('assetsUploadIconBtn')}</span>
+            </button>
+            <button
+              type="button"
+              className="btn btn-sm btn-ghost"
+              onClick={onOpenAssets}
+            >
+              <IconImage size={13} />
+              <span>
+                {t('assetsOpenGalleryBtn')} ({ir.assets.length})
+              </span>
+            </button>
+          </div>
+        </div>
+      </div>
+
       <div className="stat-grid">
         <div className="stat-card">
           <div className="field-label">{t('statEntries')}</div>
@@ -144,6 +250,15 @@ export function CardOverviewEditor({ state, onSaved }: CardOverviewEditorProps) 
             {(ir.card.firstMes ? 1 : 0) + ir.card.alternateGreetings.length}
           </div>
         </div>
+        <button
+          type="button"
+          className="stat-card stat-card-btn"
+          onClick={onOpenAssets}
+          title={t('assetsOpenGalleryBtn')}
+        >
+          <div className="field-label">{t('statAssets')}</div>
+          <div className="stat-num">{ir.assets.length}</div>
+        </button>
       </div>
 
       <div className="card-box">
