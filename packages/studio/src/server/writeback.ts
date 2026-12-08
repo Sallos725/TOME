@@ -610,6 +610,11 @@ export async function discoverGovernanceDocs(
       'AGENTS.md',
       'CLAUDE.md',
       'GEMINI.md',
+      'skills.md',
+      'SKILLS.md',
+      '.agents/skills/**/*.md',
+      'skills/**/*.md',
+      'docs/skills/**/*.md',
       'README.md',
       'docs/**/*.md',
       'world/**/*.md',
@@ -617,6 +622,7 @@ export async function discoverGovernanceDocs(
     ],
     {
       cwd: absTarget,
+      dot: true,
       onlyFiles: true,
       unique: true,
       ignore: ['node_modules/**', '.git/**', 'dist/**'],
@@ -625,6 +631,7 @@ export async function discoverGovernanceDocs(
 
   const normalized = found.map(normalizeRelPath).sort(compareCodePoint);
   const agentGuides: string[] = [];
+  const skillDocs: string[] = [];
   const adrs: string[] = [];
   const worldDocs: string[] = [];
   const otherDocs: string[] = [];
@@ -632,6 +639,14 @@ export async function discoverGovernanceDocs(
   for (const rel of normalized) {
     if (rel === 'AGENTS.md' || rel === 'CLAUDE.md' || rel === 'GEMINI.md') {
       agentGuides.push(rel);
+    } else if (
+      rel === 'skills.md' ||
+      rel === 'SKILLS.md' ||
+      rel.startsWith('.agents/skills/') ||
+      rel.startsWith('skills/') ||
+      rel.startsWith('docs/skills/')
+    ) {
+      skillDocs.push(rel);
     } else if (rel.startsWith('docs/adr/')) {
       adrs.push(rel);
     } else if (rel.startsWith('world/')) {
@@ -641,7 +656,7 @@ export async function discoverGovernanceDocs(
     }
   }
 
-  return { agentGuides, adrs, worldDocs, otherDocs };
+  return { agentGuides, skillDocs, adrs, worldDocs, otherDocs };
 }
 
 function slugifyTitle(title: string): string {
@@ -781,14 +796,64 @@ tome build
 }
 
 /**
- * Builds a clean Markdown AI Context Bundle combining AGENTS.md, active ADRs, and bot structure
- * for external AI agents or the upcoming TOME AI API panel.
+ * Scaffolds a project-local `skills.md` reference guide for RisuAI authoring conventions.
+ */
+export async function createSkillsDocWriteback(
+  targetDir: string,
+  ir: BotIR | null,
+): Promise<{ path: string }> {
+  const { absPath, relPath } = assertInsideWorkspace(targetDir, 'skills.md');
+  if (existsSync(absPath)) {
+    throw new Error('skills.md already exists in this workspace');
+  }
+  const botName = ir?.card.name ?? 'RisuAI Bot';
+  const content = `# skills.md — ${botName} 제작 스킬 · 문법 체크리스트
+
+이 문서는 AI 제작 어시스턴트와 작성자가 RisuAI 봇 문법과 스타일 규칙을 일관되게 따르기 위한 프로젝트 로컬 스킬 문서입니다.
+
+## 1. 로어북 & 데코레이터
+- 데코레이터(\`@@depth 0\`, \`@@role system\`, \`@@dont_activate\` 등)는 반드시 본문 최상단에 연속으로 배치합니다.
+- 키가 비어 있고 \`alwaysActive: false\`인 항목은 RisuAI가 아예 검사하지 않으므로 \`@@activate\`를 넣어도 발동하지 않습니다.
+- 1글자 키는 오발동 위험이 높으므로 피합니다.
+
+## 2. CBS 문법
+- 조건문은 \`{{#when::...}}...{{:else}}...{{/when}}\`을 사용합니다(\`#if\` 지원 중단).
+- 여러 줄 블록에서 \`{{:else}}\`는 반드시 단독 줄에 씁니다.
+- \`{{// 주석}}\`, \`{{:}}\`, \`{{func::}}\`는 RisuAI에서 동작하지 않으므로 사용하지 않습니다.
+- 토글 참조: \`{{#when::토글키::tis::0}}...{{/when}}\` 또는 \`{{getglobalvar::toggle_토글키}}\`.
+
+## 3. 정규식 & HTML/CSS
+- 정규식 플래그 필드명은 단수 \`flag\`이며, 요청 수정 타입은 \`editprocess\`입니다.
+- CSS에서 \`:root\`, \`html\`, \`body\` 선택자는 RisuAI가 차단하므로 최상위 래퍼 클래스에 CSS 변수를 선언합니다.
+- \`<style>\` 블록 안에 CSS 문법 오류가 하나라도 있으면 해당 블록 전체가 버려집니다.
+`;
+  await writeFile(absPath, content, 'utf8');
+  return { path: relPath };
+}
+
+export interface AiContextOptions {
+  includeAgents?: boolean;
+  includeSkills?: boolean;
+  includeAdrs?: boolean;
+  includeWorld?: boolean;
+  activeFilePath?: string;
+}
+
+/**
+ * Builds a clean Markdown AI Context Bundle combining AGENTS.md, skills.md, active ADRs,
+ * world SSOT docs, and optional active file content.
  */
 export async function buildAiContextBundle(
   targetDir: string,
   ir: BotIR | null,
   docs: StudioGovernanceDocs,
+  opts: AiContextOptions = {},
 ): Promise<{ markdown: string; includedFiles: string[] }> {
+  const includeAgents = opts.includeAgents ?? true;
+  const includeSkills = opts.includeSkills ?? true;
+  const includeAdrs = opts.includeAdrs ?? true;
+  const includeWorld = opts.includeWorld ?? true;
+
   const sections: string[] = [];
   const includedFiles: string[] = [];
 
@@ -803,18 +868,33 @@ export async function buildAiContextBundle(
     );
   }
 
-  for (const guide of docs.agentGuides) {
-    if (guide !== 'AGENTS.md') continue;
-    try {
-      const { content } = await readWorkspaceTextFile(targetDir, guide);
-      includedFiles.push(guide);
-      sections.push(`# [${guide}]\n\n${content.trim()}`);
-    } catch {
-      // ignore
+  if (includeAgents) {
+    for (const guide of docs.agentGuides) {
+      if (guide !== 'AGENTS.md') continue;
+      try {
+        const { content } = await readWorkspaceTextFile(targetDir, guide);
+        includedFiles.push(guide);
+        sections.push(`# [${guide}]\n\n${content.trim()}`);
+      } catch {
+        // ignore
+      }
     }
   }
 
-  if (docs.adrs.length > 0) {
+  if (includeSkills && docs.skillDocs.length > 0) {
+    for (const sk of docs.skillDocs.slice(0, 6)) {
+      try {
+        const { content } = await readWorkspaceTextFile(targetDir, sk);
+        includedFiles.push(sk);
+        const clipped = content.length > 6000 ? `${content.slice(0, 6000)}\n...(truncated)` : content;
+        sections.push(`# [Skill: ${sk}]\n\n${clipped.trim()}`);
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  if (includeAdrs && docs.adrs.length > 0) {
     const adrSummaries: string[] = [];
     for (const adrPath of docs.adrs) {
       if (adrPath.endsWith('/README.md')) continue;
@@ -832,10 +912,20 @@ export async function buildAiContextBundle(
     }
   }
 
-  if (docs.worldDocs.length > 0) {
+  if (includeWorld && docs.worldDocs.length > 0) {
     sections.push(
       `# World SSOT Documents\n\n${docs.worldDocs.map((w) => `- \`${w}\``).join('\n')}`,
     );
+  }
+
+  if (opts.activeFilePath) {
+    try {
+      const { path: norm, content } = await readWorkspaceTextFile(targetDir, opts.activeFilePath);
+      if (!includedFiles.includes(norm)) includedFiles.push(norm);
+      sections.push(`# [Currently Open File: ${norm}]\n\n\`\`\`\n${content}\n\`\`\``);
+    } catch {
+      // ignore unreadable active file
+    }
   }
 
   return {

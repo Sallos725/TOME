@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
@@ -16,16 +17,34 @@ import {
   type BotIR,
   type ProbeInput,
 } from '@tome/core';
+import {
+  loadAiStoredConfig,
+  saveAiConfig,
+  toPublicAiConfig,
+  type AiConfigUpdateInput,
+} from './ai-config.js';
+import {
+  buildAuthoringSystemPrompt,
+  callAiProvider,
+  testAiConnection,
+} from './ai-provider.js';
+import { computeLineDiff, dryRunProposedEdits, type FileDiffSummary } from './diff.js';
 import type {
+  AiApplyRequest,
+  AiApplyResponse,
+  AiChatRequest,
+  AiChatResponse,
   AiContextBundleResponse,
   CreateAdrRequest,
   CreateEntryRequest,
   CreateGreetingRequest,
   DeleteEntryRequest,
+  ProposedFileEdit,
   SaveCardMetaRequest,
   SaveEntryRequest,
   SaveFileRequest,
   StudioBuildOutcome,
+  StudioChangeRecord,
   StudioPreviewRequest,
   StudioPreviewResponse,
   StudioProbeResponse,
@@ -39,11 +58,13 @@ import {
   resolveStudioTimestamp,
 } from './workspace-io.js';
 import {
+  assertInsideWorkspace,
   buildAiContextBundle,
   createAdrWriteback,
   createAgentsGuideWriteback,
   createEntryWriteback,
   createGreetingWriteback,
+  createSkillsDocWriteback,
   deleteEntryWriteback,
   discoverGovernanceDocs,
   readWorkspaceTextFile,
@@ -127,10 +148,47 @@ export async function startStudioServer(
     sources: [],
     docs: {
       agentGuides: [],
+      skillDocs: [],
       adrs: [],
       worldDocs: [],
       otherDocs: [],
     },
+  };
+
+  const recentChanges: StudioChangeRecord[] = [];
+  const pushChangeRecord = (
+    source: 'ai' | 'studio',
+    summary: string,
+    files: FileDiffSummary[],
+  ): StudioChangeRecord => {
+    const rec: StudioChangeRecord = {
+      id: `${Date.now()}-${randomBytes(3).toString('hex')}`,
+      source,
+      timestamp: new Date().toISOString(),
+      summary,
+      files,
+    };
+    recentChanges.unshift(rec);
+    if (recentChanges.length > 25) recentChanges.length = 25;
+    return rec;
+  };
+
+  const computeDiffsForProposed = async (
+    edits: ProposedFileEdit[],
+  ): Promise<FileDiffSummary[]> => {
+    const diffs: FileDiffSummary[] = [];
+    for (const edit of edits) {
+      const { relPath } = assertInsideWorkspace(targetDir, edit.path);
+      let before: string | null = null;
+      try {
+        const existing = await readWorkspaceTextFile(targetDir, relPath);
+        before = existing.content;
+      } catch {
+        before = null;
+      }
+      diffs.push(computeLineDiff(relPath, before, edit.content));
+    }
+    return diffs;
   };
 
   let state: StudioWorkspaceState = {
@@ -361,7 +419,11 @@ export async function startStudioServer(
       if (pathname === '/api/save/file' && req.method === 'POST') {
         try {
           const body = (await readJsonBody(req)) as SaveFileRequest;
+          const diffs = await computeDiffsForProposed([
+            { path: body.path, content: body.content },
+          ]);
           const resWrite = await writeWorkspaceTextFile(targetDir, body.path, body.content);
+          pushChangeRecord('studio', `파일 수정: ${resWrite.path}`, diffs);
           const latest = await refresh();
           sendJson(res, 200, { ok: true, ...resWrite, state: latest });
         } catch (err) {
@@ -377,7 +439,22 @@ export async function startStudioServer(
         }
         try {
           const body = (await readJsonBody(req)) as SaveEntryRequest;
+          const targetEntry = state.ir.lorebook.entries.find((e) => e.uid === body.uid);
+          let beforeContent: string | null = null;
+          if (targetEntry) {
+            beforeContent = await readWorkspaceTextFile(targetDir, targetEntry.origin.file)
+              .then((r) => r.content)
+              .catch(() => null);
+          }
           const resWrite = await saveEntryWriteback(targetDir, state.ir, body);
+          const afterContent = await readWorkspaceTextFile(targetDir, resWrite.path)
+            .then((r) => r.content)
+            .catch(() => '');
+          pushChangeRecord(
+            'studio',
+            `로어북 편집: ${targetEntry?.title ?? resWrite.path}`,
+            [computeLineDiff(resWrite.path, beforeContent, afterContent)],
+          );
           const latest = await refresh();
           sendJson(res, 200, { ok: true, ...resWrite, state: latest });
         } catch (err) {
@@ -474,6 +551,17 @@ export async function startStudioServer(
         return;
       }
 
+      if (pathname === '/api/create/skills-doc' && req.method === 'POST') {
+        try {
+          const resSkill = await createSkillsDocWriteback(targetDir, state.ir);
+          const latest = await refresh();
+          sendJson(res, 200, { ok: true, ...resSkill, state: latest });
+        } catch (err) {
+          sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : String(err) });
+        }
+        return;
+      }
+
       if (pathname === '/api/ai-context' && req.method === 'GET') {
         const bundle = await buildAiContextBundle(
           targetDir,
@@ -486,6 +574,133 @@ export async function startStudioServer(
           includedFiles: bundle.includedFiles,
         };
         sendJson(res, 200, resp);
+        return;
+      }
+
+      // --- AI Provider Config (strictly machine-local ~/.tome/ai-config.json) ---
+      if (pathname === '/api/ai/config' && req.method === 'GET') {
+        const cfg = await loadAiStoredConfig();
+        sendJson(res, 200, toPublicAiConfig(cfg));
+        return;
+      }
+
+      if (pathname === '/api/ai/config' && req.method === 'POST') {
+        try {
+          const body = (await readJsonBody(req)) as AiConfigUpdateInput;
+          const pub = await saveAiConfig(body);
+          sendJson(res, 200, { ok: true, config: pub });
+        } catch (err) {
+          sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : String(err) });
+        }
+        return;
+      }
+
+      if (pathname === '/api/ai/test' && req.method === 'POST') {
+        try {
+          const cfg = await loadAiStoredConfig();
+          const result = await testAiConnection(cfg);
+          sendJson(res, 200, result);
+        } catch (err) {
+          sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : String(err) });
+        }
+        return;
+      }
+
+      if (pathname === '/api/ai/preview-diff' && req.method === 'POST') {
+        try {
+          const body = (await readJsonBody(req)) as { edits?: ProposedFileEdit[] };
+          const edits = Array.isArray(body.edits) ? body.edits : [];
+          const diffs = await computeDiffsForProposed(edits);
+          const loaded = await readStudioWorkspaceSnapshot(targetDir);
+          const dryRun = dryRunProposedEdits(loaded.snapshot, edits);
+          sendJson(res, 200, { diffs, dryRun });
+        } catch (err) {
+          sendJson(res, 400, { error: err instanceof Error ? err.message : String(err) });
+        }
+        return;
+      }
+
+      if (pathname === '/api/ai/chat' && req.method === 'POST') {
+        try {
+          const body = (await readJsonBody(req)) as AiChatRequest;
+          const cfg = await loadAiStoredConfig();
+          const bundle = await buildAiContextBundle(
+            targetDir,
+            state.ir,
+            state.workspaceFiles.docs,
+            {
+              includeAgents: body.includeAgents ?? true,
+              includeSkills: body.includeSkills ?? true,
+              includeAdrs: body.includeAdrs ?? true,
+              includeWorld: body.includeWorld ?? true,
+              activeFilePath: body.activeFilePath,
+            },
+          );
+          const systemPrompt = buildAuthoringSystemPrompt(bundle.markdown);
+          const completion = await callAiProvider(
+            cfg,
+            systemPrompt,
+            Array.isArray(body.messages) ? body.messages : [],
+          );
+
+          let diffs: FileDiffSummary[] = [];
+          let dryRun = null;
+          if (completion.proposedEdits.length > 0) {
+            diffs = await computeDiffsForProposed(completion.proposedEdits);
+            const loaded = await readStudioWorkspaceSnapshot(targetDir);
+            dryRun = dryRunProposedEdits(loaded.snapshot, completion.proposedEdits);
+          }
+
+          const resp: AiChatResponse = {
+            replyText: completion.replyText,
+            model: completion.model,
+            proposedEdits: completion.proposedEdits,
+            diffs,
+            dryRun,
+            contextFiles: bundle.includedFiles,
+          };
+          sendJson(res, 200, resp);
+        } catch (err) {
+          sendJson(res, 400, { error: err instanceof Error ? err.message : String(err) });
+        }
+        return;
+      }
+
+      if (pathname === '/api/ai/apply' && req.method === 'POST') {
+        try {
+          const body = (await readJsonBody(req)) as AiApplyRequest;
+          const edits = Array.isArray(body.edits) ? body.edits : [];
+          if (edits.length === 0) {
+            sendJson(res, 400, { ok: false, error: 'No edits selected to apply' });
+            return;
+          }
+          const diffs = await computeDiffsForProposed(edits);
+          const appliedPaths: string[] = [];
+          for (const edit of edits) {
+            const written = await writeWorkspaceTextFile(targetDir, edit.path, edit.content);
+            appliedPaths.push(written.path);
+          }
+          const changeRecord = pushChangeRecord(
+            'ai',
+            body.summary?.trim() || `AI 수정 적용 (${appliedPaths.join(', ')})`,
+            diffs,
+          );
+          const latest = await refresh();
+          const resp: AiApplyResponse = {
+            ok: true,
+            appliedPaths,
+            changeRecord,
+            state: latest,
+          };
+          sendJson(res, 200, resp);
+        } catch (err) {
+          sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : String(err) });
+        }
+        return;
+      }
+
+      if (pathname === '/api/changes' && req.method === 'GET') {
+        sendJson(res, 200, { changes: recentChanges });
         return;
       }
 

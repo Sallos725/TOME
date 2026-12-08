@@ -7,6 +7,9 @@ import type {
   RegexSimResult,
   RisuHtmlPreviewResult,
 } from '@tome/core';
+import type { AiPublicConfig } from './ai-config.js';
+import type { DryRunValidationResult, FileDiffSummary } from './diff.js';
+import type { AiChatMessage, ProposedFileEdit } from './ai-provider.js';
 
 export interface StudioBuildOutcome {
   ok: boolean;
@@ -19,6 +22,7 @@ export interface StudioBuildOutcome {
 
 export interface StudioGovernanceDocs {
   agentGuides: string[];
+  skillDocs: string[];
   adrs: string[];
   worldDocs: string[];
   otherDocs: string[];
@@ -146,6 +150,46 @@ export interface AiContextBundleResponse {
   markdown: string;
   includedFiles: string[];
 }
+
+export interface StudioChangeRecord {
+  id: string;
+  source: 'ai' | 'studio';
+  timestamp: string;
+  summary: string;
+  files: FileDiffSummary[];
+}
+
+export interface AiChatRequest {
+  messages: AiChatMessage[];
+  includeAgents?: boolean;
+  includeSkills?: boolean;
+  includeAdrs?: boolean;
+  includeWorld?: boolean;
+  activeFilePath?: string;
+}
+
+export interface AiChatResponse {
+  replyText: string;
+  model: string;
+  proposedEdits: ProposedFileEdit[];
+  diffs: FileDiffSummary[];
+  dryRun: DryRunValidationResult | null;
+  contextFiles: string[];
+}
+
+export interface AiApplyRequest {
+  edits: ProposedFileEdit[];
+  summary?: string;
+}
+
+export interface AiApplyResponse {
+  ok: boolean;
+  appliedPaths: string[];
+  changeRecord: StudioChangeRecord;
+  state: StudioWorkspaceState;
+}
+
+export type { AiPublicConfig, DryRunValidationResult, FileDiffSummary, AiChatMessage, ProposedFileEdit };
 
 export type StudioWsMessage = {
   type: 'state';
