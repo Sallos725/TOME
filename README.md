@@ -4,7 +4,7 @@
 
 > **Core Principle**: 앱 전용 DB를 두지 않습니다. **Git 저장소의 마크다운과 `bot.yaml`이 유일한 진실의 원천(SSOT)**이며, TOME은 이를 읽고 검증·시뮬레이션·시각화·패키징하는 계층입니다.
 
-**Project status:** M1 Core + CLI implemented (`check`, `explain`, `probe`, `build`) with [M1 contract](./docs/M1-CONTRACT.md) acceptance tests and afterglow `4555357` parity verified. Architectural decisions are recorded in [`docs/adr/`](./docs/adr/README.md).
+**Project status:** M1 Core + CLI (`check`, `explain`, `probe`, `build`) & **M2 Local Web Studio MVP (`tome studio`, React + Vite)** implemented, with [M1 contract](./docs/M1-CONTRACT.md) acceptance tests, M2 refresh-contract tests, and afterglow `4555357` parity verified. Architectural decisions are recorded in [`docs/adr/`](./docs/adr/README.md).
 
 ---
 
@@ -92,7 +92,7 @@ tome studio --target /path/to/bot-worktree
 
 - [x] **M1 — Core + CLI (afterglow 재현)**: `bot.yaml` 선언형 규칙 엔진(레거시 `heading-blocks` + frontmatter), 출처 추적(`tome explain`), 린터(`--json`), `tome probe`, V3 `.json`·`lorebook_export.json`·정규식 export, afterglow `4555357` 구조적 동등성 검증 통과
 - [ ] **M1.5 — 패키징**: `.risum` 인코더(rpack 치환표 확보 후) → `.charx`(에셋 포함)
-- [ ] **M2 — Local Web Studio MVP (읽기 전용)**: 파일 워처(WS), Health & Build 대시보드, Live Lab(키워드 발동 시뮬레이터 + HUD/CSS 프리뷰), Provenance 패널
+- [x] **M2 — Local Web Studio MVP (읽기 전용)**: 파일 워처(WS + 리비전 동기화), Health & Build 대시보드, Live Lab(키워드 발동 시뮬레이터 + 정규식/HUD·CSS 샌드박스 프리뷰), Provenance 패널 및 `body`/`emitted` 비교
 - [ ] **M3 — 군상극 워크플로우 & 확장**: Roster 매트릭스·관계망 그래프, `world/`↔`bot/` 정합성 뷰, `kind: module`, `tome init` 스캐폴딩, Orca 워크트리 전환기
 
 상세 범위와 근거는 [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md) §9를 참고하세요.
