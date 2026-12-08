@@ -25,12 +25,14 @@ import {
   IconSettings,
   IconSliders,
   IconTable,
+  IconWand,
   IconZap,
 } from './Icons.js';
 
 export type ActiveSelection =
   | { kind: 'overview' }
   | { kind: 'assets' }
+  | { kind: 'forge' }
   | { kind: 'governance' }
   | { kind: 'git' }
   | {
@@ -198,6 +200,17 @@ export function BotExplorer({
             <span className="nav-entry-title">{t('itemAssets')}</span>
           </span>
           <span className="badge">{ir?.assets.length ?? 0}</span>
+        </button>
+        <button
+          type="button"
+          className={`nav-item ${selection.kind === 'forge' ? 'active' : ''}`}
+          onClick={() => onSelect({ kind: 'forge' })}
+        >
+          <span className="nav-item-label">
+            <IconWand size={14} />
+            <span className="nav-entry-title">{t('itemAssetForge')}</span>
+          </span>
+          <span className="badge badge-info">NAI</span>
         </button>
         <button
           type="button"

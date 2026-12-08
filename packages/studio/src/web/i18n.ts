@@ -372,6 +372,23 @@ export const MESSAGES = {
     assetsRefLabel: '참조',
     assetsUnusedLabel: '미참조',
     assetsConfirmDelete: '선택한 에셋 파일을 디스크에서 삭제할까요? (Git으로 복구 가능)',
+    // Asset Forge (NovelAI)
+    itemAssetForge: '에셋 생성 · Forge',
+    forgeTitle: '에셋 생성 · Asset Forge (NovelAI)',
+    forgeTabScenes: '씬 생성',
+    forgeTabWorldcup: '이미지 월드컵',
+    forgeTabSetup: 'NAI 연결 · 설정',
+    forgeOpenBtn: 'AI 에셋 생성 (NAI)',
+    forgeTosNotice:
+      'NovelAI 이용약관(9.1.6)에 따라 개별 생성은 사용자가 직접 시작하도록 설계되어 있습니다. 무인 대량 자동화나 멀티계정 동시 생성은 피하세요.',
+    forgeTokenMissing: 'NAI 토큰 미설정 — [NAI 연결 · 설정] 탭에서 Persistent API Token을 등록하세요.',
+    forgeTokenConnected: 'NAI 연결됨',
+    forgeGenerateBtn: '이미지 생성',
+    forgeGenerating: '생성 중...',
+    forgeCancelBtn: '생성 중단',
+    forgePromoteWebp: 'WebP 승격',
+    forgePromoteIcon: '아이콘 승격',
+    forgeStartWorldcup: '월드컵 시작',
   },
   en: {
     brand: 'TOME STUDIO',
@@ -734,6 +751,23 @@ export const MESSAGES = {
     assetsRefLabel: 'Refs',
     assetsUnusedLabel: 'Unused',
     assetsConfirmDelete: 'Delete the selected asset file(s) from disk? (Recoverable via Git)',
+    // Asset Forge (NovelAI)
+    itemAssetForge: 'Asset Forge (NAI)',
+    forgeTitle: 'Asset Forge — NovelAI Studio',
+    forgeTabScenes: 'Scene Generator',
+    forgeTabWorldcup: 'Image Worldcup',
+    forgeTabSetup: 'NAI Setup',
+    forgeOpenBtn: 'Generate Assets (NAI)',
+    forgeTosNotice:
+      'Per NovelAI Terms (9.1.6), generations are designed to be triggered manually by a human. Avoid unattended mass automation or multi-account boosting.',
+    forgeTokenMissing: 'NAI token not configured — add your Persistent API Token in [NAI Setup].',
+    forgeTokenConnected: 'NAI Ready',
+    forgeGenerateBtn: 'Generate',
+    forgeGenerating: 'Generating...',
+    forgeCancelBtn: 'Stop',
+    forgePromoteWebp: 'Promote WebP',
+    forgePromoteIcon: 'Promote Icon',
+    forgeStartWorldcup: 'Start Worldcup',
   },
 } as const;
 
