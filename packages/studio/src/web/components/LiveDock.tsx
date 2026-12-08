@@ -1,16 +1,24 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { RegexSimMode } from '@tome/core';
 import type {
+  AiPublicConfig,
+  StudioChangeRecord,
   StudioPreviewResponse,
   StudioProbeResponse,
   StudioWorkspaceState,
 } from '../../server/types.js';
 import { useScrollPreservation } from '../hooks/useScrollPreservation.js';
 import { useI18n } from '../i18n.js';
+import { AiChatPanel } from './AiChatPanel.js';
+import { DiffHighlightView } from './DiffHighlightView.js';
 
 interface LiveDockProps {
   state: StudioWorkspaceState;
+  aiConfig: AiPublicConfig | null;
+  activeFilePath?: string;
   onSelectEntry: (uid: string) => void;
+  onOpenAiSettings: () => void;
+  onToast: (msg: string, isError?: boolean) => void;
 }
 
 const REGEX_MODES: RegexSimMode[] = [
@@ -21,11 +29,19 @@ const REGEX_MODES: RegexSimMode[] = [
   'edittrans',
 ];
 
-export function LiveDock({ state, onSelectEntry }: LiveDockProps) {
+export function LiveDock({
+  state,
+  aiConfig,
+  activeFilePath,
+  onSelectEntry,
+  onOpenAiSettings,
+  onToast,
+}: LiveDockProps) {
   const { t } = useI18n();
   const ir = state.ir;
 
-  const [dockTab, setDockTab] = useState<'hud' | 'probe'>('hud');
+  const [dockTab, setDockTab] = useState<'ai' | 'changes' | 'hud' | 'probe'>('ai');
+  const [changes, setChanges] = useState<StudioChangeRecord[]>([]);
   const [sampleText, setSampleText] = useState(
     '여의도 현장에서 오세진과 마주쳤다.\n[OVERLAP_HUD | 2026-12-08 14:30 | 여의도 | 120,000원 | 사원증 | 양호 | 손해사정 미팅]',
   );
@@ -107,6 +123,18 @@ export function LiveDock({ state, onSelectEntry }: LiveDockProps) {
     }
   }, [ir, sampleText, effectiveToggles, variablesObj, seed, regexMode]);
 
+  const fetchChanges = useCallback(async () => {
+    const resp = await fetch('/api/changes', { cache: 'no-store' });
+    if (resp.ok) {
+      const data = (await resp.json()) as { changes: StudioChangeRecord[] };
+      setChanges(data.changes ?? []);
+    }
+  }, []);
+
+  useEffect(() => {
+    void fetchChanges();
+  }, [fetchChanges, state.revision]);
+
   useEffect(() => {
     if (!autoRun || !ir) return;
     const timer = setTimeout(() => void runSimulation(), 150);
@@ -115,7 +143,7 @@ export function LiveDock({ state, onSelectEntry }: LiveDockProps) {
 
   useScrollPreservation(
     [dockScrollRef],
-    [state.revision, probeRes?.probe.matched.length, previewView],
+    [state.revision, probeRes?.probe.matched.length, previewView, changes.length],
     `dock-${dockTab}`,
   );
 
@@ -126,6 +154,20 @@ export function LiveDock({ state, onSelectEntry }: LiveDockProps) {
   return (
     <aside className="live-dock" aria-label="Live Preview Dock">
       <div className="dock-tabs">
+        <button
+          type="button"
+          className={`dock-tab ${dockTab === 'ai' ? 'active' : ''}`}
+          onClick={() => setDockTab('ai')}
+        >
+          🤖 {t('dockTabAiChat')}
+        </button>
+        <button
+          type="button"
+          className={`dock-tab ${dockTab === 'changes' ? 'active' : ''}`}
+          onClick={() => setDockTab('changes')}
+        >
+          ✨ {t('dockTabChanges')} ({changes.length})
+        </button>
         <button
           type="button"
           className={`dock-tab ${dockTab === 'hud' ? 'active' : ''}`}
@@ -143,6 +185,54 @@ export function LiveDock({ state, onSelectEntry }: LiveDockProps) {
       </div>
 
       <div ref={dockScrollRef} className="dock-scroll">
+        {dockTab === 'ai' ? (
+          <AiChatPanel
+            aiConfig={aiConfig}
+            activeFilePath={activeFilePath}
+            onOpenSettings={onOpenAiSettings}
+            onToast={onToast}
+            onApplied={() => {
+              void fetchChanges();
+              setDockTab('changes');
+            }}
+          />
+        ) : dockTab === 'changes' ? (
+          <div>
+            {changes.length === 0 ? (
+              <div style={{ padding: 12, color: 'var(--text-muted)', fontSize: 12.5 }}>
+                {t('changesEmpty')}
+              </div>
+            ) : (
+              changes.map((rec) => (
+                <div key={rec.id} style={{ marginBottom: 14 }}>
+                  <div
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      gap: 6,
+                      marginBottom: 6,
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                      <span
+                        className={`badge ${rec.source === 'ai' ? 'badge-info' : 'badge-ok'}`}
+                      >
+                        {rec.source === 'ai' ? t('changeSourceAi') : t('changeSourceStudio')}
+                      </span>
+                      <strong style={{ fontSize: 12 }}>{rec.summary}</strong>
+                    </div>
+                    <span className="mono" style={{ fontSize: 10.5, color: 'var(--text-muted)' }}>
+                      {rec.timestamp.slice(11, 19)}
+                    </span>
+                  </div>
+                  <DiffHighlightView diffs={rec.files} />
+                </div>
+              ))
+            )}
+          </div>
+        ) : (
+          <>
         {/* Shared sample text + controls */}
         <div style={{ marginBottom: 10 }}>
           <div
@@ -539,6 +629,8 @@ export function LiveDock({ state, onSelectEntry }: LiveDockProps) {
               </div>
             ))}
           </div>
+        )}
+          </>
         )}
       </div>
     </aside>

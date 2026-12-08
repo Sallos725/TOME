@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { AiPublicConfig } from '../server/types.js';
+import { AiSettingsModal } from './components/AiSettingsModal.js';
 import { BotExplorer, type ActiveSelection } from './components/BotExplorer.js';
 import { CardOverviewEditor } from './components/CardOverviewEditor.js';
 import { EntryEditor } from './components/EntryEditor.js';
@@ -44,7 +46,16 @@ export function App() {
   const [showLiveDock, setShowLiveDock] = useState(true);
   const [showProblems, setShowProblems] = useState(false);
   const [showNewEntry, setShowNewEntry] = useState(false);
+  const [showAiSettings, setShowAiSettings] = useState(false);
+  const [aiConfig, setAiConfig] = useState<AiPublicConfig | null>(null);
   const [toast, setToast] = useState<{ text: string; isError?: boolean } | null>(null);
+
+  useEffect(() => {
+    void (async () => {
+      const resp = await fetch('/api/ai/config', { cache: 'no-store' });
+      if (resp.ok) setAiConfig((await resp.json()) as AiPublicConfig);
+    })();
+  }, []);
   const [showBackToTop, setShowBackToTop] = useState(false);
   const centerScrollRef = useRef<HTMLDivElement>(null);
 
@@ -79,6 +90,13 @@ export function App() {
     if (selection.kind !== 'entry' || !state?.ir) return null;
     return state.ir.lorebook.entries.find((e) => e.uid === selection.uid) ?? null;
   }, [selection, state?.ir]);
+
+  const activeFilePath =
+    selection.kind === 'file'
+      ? selection.path
+      : selection.kind === 'entry' && selectedEntry
+        ? selectedEntry.origin.file
+        : undefined;
 
   const handleBuildClick = async () => {
     const out = await triggerBuild();
@@ -128,6 +146,16 @@ export function App() {
                 {state.stale && <span className="badge badge-warn">{t('staleBadge')}</span>}
               </>
             )}
+
+            {/* AI API Connection Button */}
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() => setShowAiSettings(true)}
+            >
+              {t('aiApiBtn')}
+              {aiConfig?.hasApiKey ? ' ●' : ''}
+            </button>
 
             {/* Explicit ON/OFF Live Preview Dock Toggle */}
             <button
@@ -287,11 +315,15 @@ export function App() {
             </div>
           </main>
 
-          {/* Right Live Preview & Probe Dock */}
+          {/* Right Live Preview, AI Chat, Changes Diff & Probe Dock */}
           {state && showLiveDock && (
             <LiveDock
               state={state}
+              aiConfig={aiConfig}
+              activeFilePath={activeFilePath}
               onSelectEntry={(uid) => setSelection({ kind: 'entry', uid })}
+              onOpenAiSettings={() => setShowAiSettings(true)}
+              onToast={showToast}
             />
           )}
         </div>
@@ -330,6 +362,15 @@ export function App() {
             state={state}
             onClose={() => setShowNewEntry(false)}
             onCreated={showToast}
+          />
+        )}
+
+        {/* AI API Settings Modal */}
+        {showAiSettings && (
+          <AiSettingsModal
+            onClose={() => setShowAiSettings(false)}
+            onUpdated={setAiConfig}
+            onToast={showToast}
           />
         )}
 

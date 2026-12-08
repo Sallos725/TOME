@@ -6,7 +6,7 @@ interface SsotGovernanceHubProps {
   state: StudioWorkspaceState;
   onOpenDoc: (
     path: string,
-    labelKey: 'itemAgentsGuide' | 'itemAdr' | 'itemWorldDoc' | 'itemOtherDoc',
+    labelKey: 'itemAgentsGuide' | 'itemSkillDoc' | 'itemAdr' | 'itemWorldDoc' | 'itemOtherDoc',
   ) => void;
   onToast: (msg: string, isError?: boolean) => void;
 }
@@ -25,6 +25,7 @@ export function SsotGovernanceHub({
   const [adrDecision, setAdrDecision] = useState('');
   const [creatingAdr, setCreatingAdr] = useState(false);
   const [creatingAgents, setCreatingAgents] = useState(false);
+  const [creatingSkills, setCreatingSkills] = useState(false);
 
   const [aiBundle, setAiBundle] = useState<AiContextBundleResponse | null>(null);
   const [loadingBundle, setLoadingBundle] = useState(false);
@@ -104,6 +105,24 @@ export function SsotGovernanceHub({
   };
 
   const hasAgentsMd = docs.agentGuides.includes('AGENTS.md');
+  const hasSkillsMd = docs.skillDocs.includes('skills.md');
+
+  const handleCreateSkills = async () => {
+    if (creatingSkills) return;
+    setCreatingSkills(true);
+    try {
+      const resp = await fetch('/api/create/skills-doc', { method: 'POST' });
+      const data = (await resp.json()) as { ok: boolean; path?: string; error?: string };
+      if (!resp.ok || !data.ok) {
+        onToast(data.error ?? 'Failed', true);
+      } else if (data.path) {
+        onToast(`${t('savedToast')} (${data.path})`);
+        onOpenDoc(data.path, 'itemSkillDoc');
+      }
+    } finally {
+      setCreatingSkills(false);
+    }
+  };
 
   return (
     <div>
@@ -141,6 +160,42 @@ export function SsotGovernanceHub({
                 onClick={() => onOpenDoc(g, 'itemAgentsGuide')}
               >
                 📘 {g}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* 1.5 Skills Docs (skills.md / .agents/skills/) */}
+      <div className="card-box">
+        <div className="card-header" style={{ marginBottom: 8 }}>
+          <h3 className="card-title" style={{ fontSize: 14 }}>
+            🧩 {t('govSkillsSection')} ({docs.skillDocs.length})
+          </h3>
+          {!hasSkillsMd && (
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              disabled={creatingSkills}
+              onClick={() => void handleCreateSkills()}
+            >
+              {t('createSkillsBtn')}
+            </button>
+          )}
+        </div>
+
+        {docs.skillDocs.length === 0 ? (
+          <div style={{ color: 'var(--text-muted)' }}>{t('govNoSkills')}</div>
+        ) : (
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            {docs.skillDocs.map((sk) => (
+              <button
+                key={sk}
+                type="button"
+                className="btn"
+                onClick={() => onOpenDoc(sk, 'itemSkillDoc')}
+              >
+                🧩 {sk}
               </button>
             ))}
           </div>

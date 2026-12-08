@@ -17,6 +17,7 @@ export type ActiveSelection =
         | 'itemStyle'
         | 'secGreetings'
         | 'itemAgentsGuide'
+        | 'itemSkillDoc'
         | 'itemAdr'
         | 'itemWorldDoc'
         | 'itemOtherDoc';
@@ -321,7 +322,10 @@ export function BotExplorer({
         >
           <span>🧭 {t('itemGovernanceHub')}</span>
           <span className="badge">
-            {wf.docs.agentGuides.length + wf.docs.adrs.length + wf.docs.worldDocs.length}
+            {wf.docs.agentGuides.length +
+              wf.docs.skillDocs.length +
+              wf.docs.adrs.length +
+              wf.docs.worldDocs.length}
           </span>
         </button>
 
@@ -337,6 +341,22 @@ export function BotExplorer({
             <span className="nav-entry-title">🤖 {g}</span>
           </button>
         ))}
+
+        {wf.docs.skillDocs.map((sk) => {
+          const name = sk.split('/').pop() ?? sk;
+          return (
+            <button
+              key={sk}
+              type="button"
+              className={`nav-entry ${isFileSelected(sk) ? 'active' : ''}`}
+              onClick={() =>
+                onSelect({ kind: 'file', path: sk, labelKey: 'itemSkillDoc', title: name })
+              }
+            >
+              <span className="nav-entry-title">🧩 {name}</span>
+            </button>
+          );
+        })}
 
         {wf.docs.worldDocs.map((w) => {
           const name = w.split('/').pop() ?? w;

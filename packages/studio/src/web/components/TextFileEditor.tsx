@@ -102,7 +102,10 @@ export function TextFileEditor({
   const { t } = useI18n();
   const isMarkdownDoc = filePath.toLowerCase().endsWith('.md');
   const [mdView, setMdView] = useState<'edit' | 'split' | 'preview'>(
-    labelKey === 'itemAgentsGuide' || labelKey === 'itemAdr' || labelKey === 'itemWorldDoc'
+    labelKey === 'itemAgentsGuide' ||
+      labelKey === 'itemSkillDoc' ||
+      labelKey === 'itemAdr' ||
+      labelKey === 'itemWorldDoc'
       ? 'split'
       : 'edit',
   );
