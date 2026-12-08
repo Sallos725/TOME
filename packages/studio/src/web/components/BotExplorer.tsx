@@ -25,7 +25,8 @@ export type ActiveSelection =
       title?: string;
     }
   | { kind: 'entry'; uid: string }
-  | { kind: 'roster' };
+  | { kind: 'roster' }
+  | { kind: 'settings'; tab?: 'appearance' | 'tokenizer' | 'ai' | 'mcp' };
 
 interface BotExplorerProps {
   state: StudioWorkspaceState;
@@ -124,6 +125,13 @@ export function BotExplorer({
           onClick={() => onSelect({ kind: 'overview' })}
         >
           <span>📋 {t('itemOverview')}</span>
+        </button>
+        <button
+          type="button"
+          className={`nav-item ${selection.kind === 'settings' ? 'active' : ''}`}
+          onClick={() => onSelect({ kind: 'settings', tab: 'appearance' })}
+        >
+          <span>{t('settingsBtn')}</span>
         </button>
         {wf.descriptionFile && (
           <button

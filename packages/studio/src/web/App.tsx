@@ -10,12 +10,14 @@ import { NewEntryModal } from './components/NewEntryModal.js';
 import { ProblemsDrawer } from './components/ProblemsDrawer.js';
 import { RegexFileEditor } from './components/RegexFileEditor.js';
 import { RosterBoard } from './components/RosterBoard.js';
+import { SettingsView } from './components/SettingsView.js';
 import { SsotGovernanceHub } from './components/SsotGovernanceHub.js';
 import { TextFileEditor } from './components/TextFileEditor.js';
 import { WorkspaceSwitcherModal } from './components/WorkspaceSwitcherModal.js';
 import { useScrollPreservation } from './hooks/useScrollPreservation.js';
 import { useStudioState } from './hooks/useStudioState.js';
 import { I18nContext, MESSAGES, type Locale, type MessageKey } from './i18n.js';
+import { useStudioAppearance } from './theme.js';
 
 function getInitialLocale(): Locale {
   try {
@@ -28,6 +30,7 @@ function getInitialLocale(): Locale {
 }
 
 export function App() {
+  const { theme, setTheme, fontScale, setFontScale } = useStudioAppearance();
   const [locale, setLocaleState] = useState<Locale>(getInitialLocale);
   const setLocale = useCallback((next: Locale) => {
     setLocaleState(next);
@@ -159,13 +162,19 @@ export function App() {
               {t('projectSwitchBtn')}
             </button>
 
-            {/* AI API Connection Button */}
+            {/* Unified Settings View Button */}
             <button
               type="button"
-              className="btn btn-sm"
-              onClick={() => setShowAiSettings(true)}
+              className={`btn btn-sm${selection.kind === 'settings' ? ' btn-primary' : ''}`}
+              onClick={() =>
+                setSelection(
+                  selection.kind === 'settings'
+                    ? { kind: 'overview' }
+                    : { kind: 'settings', tab: 'appearance' },
+                )
+              }
             >
-              {t('aiApiBtn')}
+              {t('settingsBtn')}
               {aiConfig?.hasCredentials ? ' ●' : ''}
             </button>
 
@@ -178,18 +187,6 @@ export function App() {
             >
               {t('livePreviewToggle')}: {showLiveDock ? 'ON' : 'OFF'}
             </button>
-
-            {/* Language Selector (KO default / EN) */}
-            <select
-              className="select"
-              style={{ padding: '4px 8px', fontSize: 12 }}
-              value={locale}
-              onChange={(e) => setLocale(e.target.value as Locale)}
-              aria-label={t('languageLabel')}
-            >
-              <option value="ko">🇰🇷 한국어</option>
-              <option value="en">🇺🇸 English</option>
-            </select>
 
             <button
               type="button"
@@ -290,6 +287,19 @@ export function App() {
                 </div>
               ) : selection.kind === 'overview' ? (
                 <CardOverviewEditor state={state} onSaved={showToast} />
+              ) : selection.kind === 'settings' ? (
+                <SettingsView
+                  key={selection.tab ?? 'appearance'}
+                  initialTab={selection.tab ?? 'appearance'}
+                  targetDir={state.targetDir}
+                  theme={theme}
+                  onChangeTheme={setTheme}
+                  fontScale={fontScale}
+                  onChangeFontScale={setFontScale}
+                  aiConfig={aiConfig}
+                  onAiConfigUpdated={setAiConfig}
+                  onToast={showToast}
+                />
               ) : selection.kind === 'governance' ? (
                 <SsotGovernanceHub
                   state={state}

@@ -12,6 +12,7 @@ import type { DetectedAgentCli } from '../../server/ai-provider.js';
 import { useI18n } from '../i18n.js';
 
 interface AiSettingsModalProps {
+  inline?: boolean;
   onClose: () => void;
   onUpdated: (cfg: AiPublicConfig) => void;
   onToast: (msg: string, isError?: boolean) => void;
@@ -56,7 +57,7 @@ function parseHeadersText(raw: string): Record<string, string> {
   return out;
 }
 
-export function AiSettingsModal({ onClose, onUpdated, onToast }: AiSettingsModalProps) {
+export function AiSettingsModal({ inline = false, onClose, onUpdated, onToast }: AiSettingsModalProps) {
   const { t } = useI18n();
   const modalRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -287,19 +288,20 @@ export function AiSettingsModal({ onClose, onUpdated, onToast }: AiSettingsModal
     }
   })();
 
-  return (
-    <div className="modal-backdrop" role="dialog" aria-modal="true">
-      <div
-        ref={modalRef}
-        className="modal-card"
-        style={{ maxWidth: 640, maxHeight: '88vh', overflowY: 'auto' }}
-      >
-        <div className="card-header">
-          <h3 className="card-title">🔑 {t('aiSettingsTitle')}</h3>
+  const bodyContent = (
+    <div
+      ref={modalRef}
+      className={inline ? 'card' : 'modal-card'}
+      style={inline ? undefined : { maxWidth: 640, maxHeight: '88vh', overflowY: 'auto' }}
+    >
+      <div className="card-header">
+        <h3 className="card-title">🔑 {t('aiSettingsTitle')}</h3>
+        {!inline && (
           <button type="button" className="btn btn-sm" onClick={onClose}>
             ✕
           </button>
-        </div>
+        )}
+      </div>
 
         <div
           style={{
@@ -934,9 +936,11 @@ export function AiSettingsModal({ onClose, onUpdated, onToast }: AiSettingsModal
             {testing ? t('aiTesting') : t('aiTestBtn')}
           </button>
           <div style={{ display: 'flex', gap: 6 }}>
-            <button type="button" className="btn" onClick={onClose}>
-              {t('cancel')}
-            </button>
+            {!inline && (
+              <button type="button" className="btn" onClick={onClose}>
+                {t('cancel')}
+              </button>
+            )}
             <button
               type="button"
               className="btn btn-primary"
@@ -948,6 +952,12 @@ export function AiSettingsModal({ onClose, onUpdated, onToast }: AiSettingsModal
           </div>
         </div>
       </div>
+  );
+
+  if (inline) return bodyContent;
+  return (
+    <div className="modal-backdrop" role="dialog" aria-modal="true">
+      {bodyContent}
     </div>
   );
 }

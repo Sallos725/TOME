@@ -1,18 +1,79 @@
-:root {
+:root,
+:root[data-theme="catppuccin-mocha"] {
+  /* Catppuccin Mocha (Default) */
+  --bg: #1e1e2e;            /* Base */
+  --surface: #181825;       /* Mantle */
+  --crust: #11111b;         /* Crust */
+  --surface-2: #313244;     /* Surface0 */
+  --surface-3: #45475a;     /* Surface1 */
+  --border: #313244;        /* Surface0 */
+  --border-strong: #585b70; /* Surface2 */
+  --text: #cdd6f4;          /* Text */
+  --text-muted: #a6adc8;    /* Subtext0 */
+  --accent: #cba6f7;        /* Mauve */
+  --accent-hover: #b4befe;  /* Lavender */
+  --accent-fg: #11111b;     /* Crust text on pastel accent */
+  --ok: #a6e3a1;            /* Green */
+  --warn: #f9e2af;          /* Yellow */
+  --err: #f38ba8;           /* Red */
+  --danger: #f38ba8;
+  --info: #89dceb;          /* Sky */
+  --badge-ok-bg: rgba(166, 227, 161, 0.16);
+  --badge-warn-bg: rgba(249, 226, 175, 0.16);
+  --badge-err-bg: rgba(243, 139, 168, 0.18);
+  --badge-info-bg: rgba(137, 220, 235, 0.16);
+  --font-size-base: 13.5px;
+  --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+:root[data-theme="catppuccin-latte"] {
+  /* Catppuccin Latte (Light) */
+  --bg: #eff1f5;            /* Base */
+  --surface: #e6e9ef;       /* Mantle */
+  --crust: #dce0e8;         /* Crust */
+  --surface-2: #ccd0da;     /* Surface0 */
+  --surface-3: #bcc0cc;     /* Surface1 */
+  --border: #bcc0cc;        /* Surface1 */
+  --border-strong: #9ca0b0; /* Overlay0 */
+  --text: #4c4f69;          /* Text */
+  --text-muted: #6c6f85;    /* Subtext0 */
+  --accent: #8839ef;        /* Mauve */
+  --accent-hover: #7287fd;  /* Lavender */
+  --accent-fg: #eff1f5;
+  --ok: #40a02b;            /* Green */
+  --warn: #df8e1d;          /* Yellow */
+  --err: #d20f39;           /* Red */
+  --danger: #d20f39;
+  --info: #04a5e5;          /* Sky */
+  --badge-ok-bg: rgba(64, 160, 43, 0.14);
+  --badge-warn-bg: rgba(223, 142, 29, 0.15);
+  --badge-err-bg: rgba(210, 15, 57, 0.14);
+  --badge-info-bg: rgba(4, 165, 229, 0.14);
+}
+
+:root[data-theme="midnight-slate"] {
+  /* Classic Midnight Slate */
   --bg: #0d1017;
   --surface: #151a24;
+  --crust: #090c12;
   --surface-2: #1d2433;
   --surface-3: #252e42;
   --border: #2a3347;
+  --border-strong: #465575;
   --text: #e8eef9;
   --text-muted: #94a3be;
   --accent: #638cff;
   --accent-hover: #7ca0ff;
+  --accent-fg: #ffffff;
   --ok: #22c55e;
   --warn: #f59e0b;
   --err: #ef4444;
+  --danger: #ef4444;
   --info: #38bdf8;
-  --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  --badge-ok-bg: rgba(34, 197, 94, 0.15);
+  --badge-warn-bg: rgba(245, 158, 11, 0.16);
+  --badge-err-bg: rgba(239, 68, 68, 0.18);
+  --badge-info-bg: rgba(56, 189, 248, 0.16);
 }
 
 * {
@@ -26,7 +87,7 @@ html, body, #root {
   background: var(--bg);
   color: var(--text);
   font-family: -apple-system, BlinkMacSystemFont, "Pretendard", "Noto Sans KR", "Segoe UI", Roboto, sans-serif;
-  font-size: 13.5px;
+  font-size: var(--font-size-base);
   line-height: 1.5;
 }
 
@@ -110,10 +171,10 @@ html, body, #root {
   white-space: nowrap;
 }
 
-.badge-ok { color: #86efac; background: rgba(34, 197, 94, 0.15); }
-.badge-warn { color: #fcd34d; background: rgba(245, 158, 11, 0.16); }
-.badge-err { color: #fca5a5; background: rgba(239, 68, 68, 0.18); }
-.badge-info { color: #7dd3fc; background: rgba(56, 189, 248, 0.16); }
+.badge-ok { color: var(--ok); background: var(--badge-ok-bg); }
+.badge-warn { color: var(--warn); background: var(--badge-warn-bg); }
+.badge-err { color: var(--err); background: var(--badge-err-bg); }
+.badge-info { color: var(--info); background: var(--badge-info-bg); }
 .badge-mono { font-family: var(--mono); }
 
 /* Action buttons (clearly clickable) */
@@ -123,20 +184,20 @@ html, body, #root {
   justify-content: center;
   gap: 5px;
   padding: 6px 11px;
-  border-radius: 6px;
+  border-radius: 7px;
   font-size: 12.5px;
   font-weight: 600;
   cursor: pointer;
-  border: 1px solid #3a4661;
+  border: 1px solid var(--border-strong);
   background: var(--surface-2);
   color: var(--text);
-  transition: background 0.12s, border-color 0.12s;
+  transition: background 0.14s, border-color 0.14s, transform 0.08s;
   white-space: nowrap;
 }
 
 .btn:hover:not(:disabled) {
   background: var(--surface-3);
-  border-color: #54668c;
+  border-color: var(--accent);
 }
 
 .btn:disabled {
@@ -146,8 +207,8 @@ html, body, #root {
 
 .btn-primary {
   background: var(--accent);
-  border-color: #4f79ee;
-  color: #ffffff;
+  border-color: var(--accent);
+  color: var(--accent-fg);
 }
 
 .btn-primary:hover:not(:disabled) {
@@ -166,24 +227,24 @@ html, body, #root {
   align-items: center;
   gap: 5px;
   padding: 4px 9px;
-  border-radius: 6px;
+  border-radius: 7px;
   font-size: 11.5px;
   font-weight: 700;
   cursor: pointer;
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-strong);
   white-space: nowrap;
 }
 
 .toggle-btn[aria-pressed="true"] {
-  background: rgba(34, 197, 94, 0.2);
-  border-color: #22c55e;
-  color: #bbf7d0;
+  background: var(--badge-ok-bg);
+  border-color: var(--ok);
+  color: var(--ok);
 }
 
 .toggle-btn[aria-pressed="false"] {
-  background: rgba(148, 163, 184, 0.12);
-  border-color: #475569;
-  color: #cbd5e1;
+  background: var(--surface-2);
+  border-color: var(--border-strong);
+  color: var(--text-muted);
 }
 
 .toggle-btn:disabled {
@@ -197,11 +258,52 @@ html, body, #root {
   justify-content: space-between;
   gap: 10px;
   padding: 7px 14px;
-  background: rgba(245, 158, 11, 0.16);
-  border-bottom: 1px solid rgba(245, 158, 11, 0.45);
-  color: #fde68a;
+  background: var(--badge-warn-bg);
+  border-bottom: 1px solid var(--warn);
+  color: var(--warn);
   font-size: 12.5px;
   flex-shrink: 0;
+}
+
+/* Settings & Theme Swatch Cards */
+.theme-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 10px;
+}
+
+.theme-card {
+  display: flex;
+  flex-direction: column;
+  padding: 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg);
+  color: var(--text);
+  cursor: pointer;
+  transition: border-color 0.14s, background 0.14s;
+}
+
+.theme-card:hover {
+  border-color: var(--accent);
+  background: var(--surface-2);
+}
+
+.theme-card.active {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+  background: var(--surface-2);
+}
+
+.code-block {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 7px;
+  background: var(--crust);
+  border: 1px solid var(--border);
+  color: var(--text);
+  font-size: 12px;
+  overflow-x: auto;
 }
 
 /* 3-pane IDE Body */
