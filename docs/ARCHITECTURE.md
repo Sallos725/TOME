@@ -512,21 +512,21 @@ interface ToggleDef {
   - `lorebook_export.json`: `{type:"risu", ver:1, data}`
   - 정규식 export: `{type:"regex", data}`
 
-### 5.2 `.risum` [프레이밍 확인, 인코딩 표 미확인]
+### 5.2 `.risum` [확인: RisuAI `7be08696` + 실물 2종 검증 완료]
 
 ```
 u8 0x6F | u8 0x00 | u32 LE len | payload(len) | (u8 0x01 | u32 LE len | asset)* | u8 0x00
 ```
 
-- `payload`는 `JSON.stringify({ module, type: 'risuModule' })`를 바이트 치환 인코딩(rpack)한 결과로 추정합니다. **전체 치환표는 RisuAI 소스에서 고정 버전으로 가져와 테스트 벡터로 검증한 뒤**에 구현합니다(E2).
-- 검증용 실물 샘플은 `ref/Archedia/Archedia.charx`의 `module.risum`입니다. SGU에서 만든 파일이라 프레이밍 참고용으로만 씁니다.
+- `payload`는 `JSON.stringify({ module, type: 'risuModule' }, null, 2)`를 RisuAI MIT 라이선스 `rpack_map.bin`(512B 고정 치환표)으로 인코딩한 바이트열입니다([ADR-0010](./adr/0010-charx-and-module-charx-packaging.md)).
+- RisuAI 최신 버전에서는 단독 `.risum` 내보내기가 `exportModuleLegacy`로 강등되었고, 모듈의 기본 배포 포맷은 `.module.charx`입니다. 다만 `.charx`와 `.module.charx` ZIP 내부에서도 `regex`/`trigger`/`lorebook` 운반용으로 `module.risum`(`assets: []`)이 함께 사용됩니다.
 
-### 5.3 `.charx` [부분 확인]
+### 5.3 `.charx` 및 `.module.charx` [확인: RisuAI `7be08696` + 실물 2종 검증 완료]
 
-- ZIP 루트 구성: `card.json`, (선택) `module.risum`, `assets/<kind>/<type>/<file>`
-- `data.assets[]` 항목: `{type: 'icon'|'x-risu-asset'|…, uri: 'embeded://assets/…', name(확장자 제외), ext}`
-- 정규식과 트리거를 `card.json`에 둘지, `module.risum`에 넣을지는 **RisuAI 앱이 직접 내보낸 `.charx`로 확인한 뒤** 정합니다(현재 [미확인]).
-- 그래서 `.charx`는 `.risum` 인코더 **다음** 단계입니다(§9).
+- ZIP 루트 구성: `card.json`, `module.risum`, `assets/<kind>/<itype>/<uniqueName>.<ext>`, `x_meta/<uniqueName>.json`
+- `data.assets[]` 항목: `{type: 'icon'|'x-risu-asset'|…, uri: 'embeded://assets/…', name, ext}`
+- `card.json`의 `extensions.risuai.customScripts`와 `triggerscript`는 ZIP 내 `module.risum`으로 이동되며 `card.json`에서는 제거됩니다(`characterCards.ts:1547-1563`).
+- `.module.charx`(`kind: module`)는 `convertModuleToCharacter` 매핑을 거쳐 동일한 CCv3 `.charx` ZIP 구조를 사용하며 `extensions.risuai.moduleNamespace`, `hideChatIcon`, `lowLevelAccess`, `toggles`, `backgroundHTML`, `extensions.moduleNoneImage`를 기록합니다.
 
 ### 5.4 결정성
 
@@ -716,10 +716,11 @@ The `sources` selector matches source IDs. This selects individual NPC files and
 6. 에미터: V3 카드 `.json`, `lorebook_export.json`, 정규식 export
 7. afterglow `bot.yaml` 작성과 §9.3 동등성 통과. 이 작업은 afterglow 저장소에 `bot.yaml`과 §3의 파일을 추가하는 것을 포함합니다.
 
-### M1.5 — 패키징
+### M1.5 — 패키징 (`.charx` · `.module.charx` · 선택적 `.risum`)
 
-1. rpack 치환표를 확보해 테스트 벡터로 만든 뒤 `.risum` 인코더를 구현합니다.
-2. RisuAI 앱이 직접 내보낸 `.charx`를 확보해 정규식·트리거 배치를 확정한 뒤 `.charx`를 구현합니다(에셋 포함).
+1. MIT 라이선스 `rpack_map.bin` 기반 순수 TS `.risum` 코덱 구현 및 실물 테스트 벡터 검증.
+2. 순수 TS 결정적 ZIP + `.charx`(캐릭터) 및 `.module.charx`(`kind: module`) 패키저 구현(에셋 + `x_meta` + 내장 `module.risum`).
+3. CLI(`--charx`, `--module-charx`, `--risum`) 및 Studio 원클릭 내보내기(`/api/export`) 연동 ([ADR-0010](./adr/0010-charx-and-module-charx-packaging.md)).
 
 ### M2 — Studio MVP (읽기 전용)
 
@@ -748,9 +749,9 @@ afterglow 콘텐츠는 TOME 저장소에 **복사하지 않습니다**(`fixtures
 
 ## 10. 미확인 항목과 확보 계획
 
-| ID | 항목 | 막히는 마일스톤 | 확보 방법 |
-|----|------|-----------------|-----------|
-| E2 | rpack 치환표 | M1.5 | RisuAI 소스(고정 커밋)에서 표를 가져오고, Archedia `module.risum`으로 디코딩해 검증 |
-| E1 | `.charx`의 정규식·트리거 배치 | M1.5 | RisuAI 앱이 직접 내보낸 `.charx` 1개 |
-| E5 | 토크나이저 | M1 (근사치로 진행 가능) | 기본은 근사치로 두고 플러그형으로 |
-| — | Risu가 V3 엔트리의 `secondary_keys` 생략을 허용하는지 | 없음 (afterglow는 이미 생략한 채로 동작 중) | selective를 쓰는 봇이 생기면 확인 |
+| ID | 항목 | 상태 | 근거 |
+|----|------|------|------|
+| E2 | rpack 치환표 | **해소 (M1.5)** | RisuAI `7be08696` `src/ts/rpack/rpack_map.bin` (MIT 라이선스), 실물 `.charx`·`.module.charx` 디코딩 검증 완료 |
+| E1 | `.charx` / `.module.charx`의 정규식·트리거 배치 | **해소 (M1.5)** | RisuAI `characterCards.ts:1547-1563` 및 `modules.ts:37-59` 확인 완료 (`module.risum` 내장) |
+| E5 | 토크나이저 | M1 (근사치로 운영, 플러그형) | 기본은 근사치로 두고 플러그형으로 유지 |
+| — | Risu가 V3 엔트리의 `secondary_keys` 생략을 허용하는지 | 확인 완료 | afterglow에서 생략한 채로 정상 동작 중 |
