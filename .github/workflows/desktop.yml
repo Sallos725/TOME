@@ -29,12 +29,6 @@ jobs:
             node_arch: arm64
             bundle_glob: "apps/desktop/src-tauri/target/aarch64-apple-darwin/release/bundle/dmg/*.dmg"
             artifact_name: "tome-studio-macos-arm64-dmg"
-          - label: "macOS Intel (.dmg)"
-            os: macos-latest
-            target: x86_64-apple-darwin
-            node_arch: x64
-            bundle_glob: "apps/desktop/src-tauri/target/x86_64-apple-darwin/release/bundle/dmg/*.dmg"
-            artifact_name: "tome-studio-macos-x64-dmg"
 
     steps:
       - name: Checkout repository
