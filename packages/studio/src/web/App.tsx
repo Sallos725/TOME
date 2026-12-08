@@ -3,6 +3,7 @@ import type { AiPublicConfig } from '../server/types.js';
 import { AiSettingsModal } from './components/AiSettingsModal.js';
 import { BotExplorer, type ActiveSelection } from './components/BotExplorer.js';
 import { CardOverviewEditor } from './components/CardOverviewEditor.js';
+import { DocsSyncMatrix } from './components/DocsSyncMatrix.js';
 import { EntryEditor } from './components/EntryEditor.js';
 import { GitPanel } from './components/GitPanel.js';
 import { LiveDock } from './components/LiveDock.js';
@@ -341,6 +342,19 @@ export function App() {
                 <RosterBoard
                   ir={state.ir}
                   onSelectEntry={(uid) => setSelection({ kind: 'entry', uid })}
+                />
+              ) : selection.kind === 'docs-sync' ? (
+                <DocsSyncMatrix
+                  state={state}
+                  onSelectEntry={(uid) => setSelection({ kind: 'entry', uid })}
+                  onOpenWorldDoc={(docPath) =>
+                    setSelection({
+                      kind: 'file',
+                      path: docPath,
+                      labelKey: 'itemWorldDoc',
+                      title: docPath.split('/').pop(),
+                    })
+                  }
                 />
               ) : (
                 <div className="card-box" style={{ color: 'var(--text-muted)' }}>

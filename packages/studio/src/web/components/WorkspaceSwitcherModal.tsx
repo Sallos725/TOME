@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import type { GitWorktreeInfo } from '../../server/git-service.js';
 import type { WorkspaceListItem } from '../../server/types.js';
 import { useI18n } from '../i18n.js';
 
@@ -15,6 +16,7 @@ export function WorkspaceSwitcherModal({
 }: WorkspaceSwitcherModalProps) {
   const { t } = useI18n();
   const [workspaces, setWorkspaces] = useState<WorkspaceListItem[]>([]);
+  const [worktrees, setWorktrees] = useState<GitWorktreeInfo[]>([]);
   const [addPath, setAddPath] = useState('');
   const [initDir, setInitDir] = useState('');
   const [initId, setInitId] = useState('');
@@ -23,10 +25,17 @@ export function WorkspaceSwitcherModal({
   const [busy, setBusy] = useState(false);
 
   const loadList = useCallback(async () => {
-    const resp = await fetch('/api/workspaces', { cache: 'no-store' });
-    if (resp.ok) {
-      const data = (await resp.json()) as { workspaces: WorkspaceListItem[] };
+    const [wsResp, wtResp] = await Promise.all([
+      fetch('/api/workspaces', { cache: 'no-store' }),
+      fetch('/api/git/worktrees', { cache: 'no-store' }),
+    ]);
+    if (wsResp.ok) {
+      const data = (await wsResp.json()) as { workspaces: WorkspaceListItem[] };
       setWorkspaces(data.workspaces ?? []);
+    }
+    if (wtResp.ok) {
+      const wtData = (await wtResp.json()) as { worktrees?: GitWorktreeInfo[] };
+      setWorktrees(wtData.worktrees ?? []);
     }
   }, []);
 
@@ -130,6 +139,56 @@ export function WorkspaceSwitcherModal({
             ✕
           </button>
         </div>
+
+        {/* Auto-detected Git Worktrees (Orca / multi-worktree) */}
+        {worktrees.length > 1 && (
+          <div
+            style={{
+              marginBottom: 12,
+              padding: 10,
+              borderRadius: 7,
+              background: 'var(--bg)',
+              border: '1px solid var(--border)',
+            }}
+          >
+            <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 6 }}>
+              🌳 Git Worktrees ({worktrees.length})
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+              {worktrees.map((wt) => (
+                <div
+                  key={wt.path}
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    gap: 8,
+                    fontSize: 12,
+                  }}
+                >
+                  <div style={{ minWidth: 0 }}>
+                    <span className="badge badge-info badge-mono">{wt.branch}</span>{' '}
+                    <span className="mono" style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                      {wt.head} · {wt.path}
+                    </span>
+                  </div>
+                  {wt.isCurrent ? (
+                    <span className="badge badge-ok">{t('wsCurrentBadge')}</span>
+                  ) : (
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-primary"
+                      disabled={busy}
+                      onClick={() => void handleSwitch(wt.path)}
+                    >
+                      {t('wsOpenBtn')}
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
 
         {/* Registered Workspaces List */}
         <div className="inner-scroll" style={{ maxHeight: 220, marginBottom: 14 }}>

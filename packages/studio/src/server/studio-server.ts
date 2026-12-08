@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import chokidar, { type FSWatcher } from 'chokidar';
 import { WebSocketServer, type WebSocket } from 'ws';
 import {
+  analyzeDocsSync,
   buildDefaultToggleMap,
   compileProject,
   computeBudgetReport,
@@ -36,6 +37,7 @@ import {
   getGitCommitDetail,
   getGitLog,
   getGitStatus,
+  listGitWorktrees,
 } from './git-service.js';
 import {
   initStarterWorkspace,
@@ -824,6 +826,41 @@ export async function startStudioServer(
           sendJson(res, 200, { ok: true, commit: result, status });
         } catch (err) {
           sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : String(err) });
+        }
+        return;
+      }
+
+      // --- Docs Sync & Roster Matrix Audit (world/ <-> bot/) ---
+      if (pathname === '/api/docs-sync' && req.method === 'GET') {
+        if (!state.ir) {
+          sendJson(res, 409, { error: 'No valid workspace IR available' });
+          return;
+        }
+        try {
+          const worldDocs: Record<string, string> = {};
+          for (const rel of state.workspaceFiles.docs.worldDocs) {
+            try {
+              const { absPath } = assertInsideWorkspace(targetDir, rel);
+              worldDocs[rel] = await readFile(absPath, 'utf8');
+            } catch {
+              // ignore unreadable doc
+            }
+          }
+          const aiCfg = await loadAiStoredConfig();
+          const report = analyzeDocsSync(state.ir, worldDocs, getTokenizer(aiCfg.tokenizer));
+          sendJson(res, 200, report);
+        } catch (err) {
+          sendJson(res, 500, { error: err instanceof Error ? err.message : String(err) });
+        }
+        return;
+      }
+
+      if (pathname === '/api/git/worktrees' && req.method === 'GET') {
+        try {
+          const wt = await listGitWorktrees(targetDir);
+          sendJson(res, 200, wt);
+        } catch (err) {
+          sendJson(res, 500, { error: err instanceof Error ? err.message : String(err) });
         }
         return;
       }

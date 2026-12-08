@@ -154,4 +154,65 @@ describe('Git service and multi-project workspace hot-switching (ADR-0009)', () 
     expect(listData.workspaces.map((w) => w.name)).toContain('Project A');
     expect(listData.workspaces.map((w) => w.name)).toContain('별빛 도시');
   });
+
+  it('audits world/ <-> bot/ references via /api/docs-sync and lists git worktrees', async () => {
+    const cfgDir = await makeTempDir('tome-cfg3-');
+    process.env.TOME_CONFIG_DIR = cfgDir;
+    const repo = await makeTempDir('tome-sync-');
+    await mkdir(path.join(repo, 'world'), { recursive: true });
+    await mkdir(path.join(repo, 'lore'), { recursive: true });
+    await writeFile(path.join(repo, 'world/00_bible.md'), '# World\n오세진은 CTB 팀장이다.\n', 'utf8');
+    await writeFile(
+      path.join(repo, 'lore/01-sejin.md'),
+      `---\nid: sejin\nname: 오세진\nkeys: [오세진]\norder: 500\ntoggle: npc_sejin\n---\nCTB 팀장.\n`,
+      'utf8',
+    );
+    await writeFile(
+      path.join(repo, 'lore/02-ghost.md'),
+      `---\nid: ghost\nname: 미등장인물\nkeys: [유령]\norder: 500\n---\n세계관 문서에 없는 인물.\n`,
+      'utf8',
+    );
+    await writeFile(path.join(repo, 'toggles.md'), 'npc_sejin=오세진\nunused_opt=미사용\n', 'utf8');
+    await writeFile(
+      path.join(repo, 'bot.yaml'),
+      `schemaVersion: 1
+kind: card
+id: sync-bot
+card:
+  name: Sync Bot
+  toggles: { file: toggles.md }
+sources:
+  - id: lore
+    files: lore/*.md
+    format: frontmatter
+build: { timestamp: fixed:0 }
+`,
+      'utf8',
+    );
+
+    const srv = await startStudioServer({ targetDir: repo, port: 0, watch: false });
+    runningServers.push(srv);
+
+    const syncRes = await fetch(`${srv.url}/api/docs-sync`);
+    expect(syncRes.status).toBe(200);
+    const report = (await syncRes.json()) as {
+      worldDocCount: number;
+      totalEntries: number;
+      unmentionedInWorldCount: number;
+      unusedToggles: string[];
+      rows: Array<{ id: string; worldMentions: Array<{ file: string; count: number }> }>;
+    };
+    expect(report.worldDocCount).toBe(1);
+    expect(report.totalEntries).toBe(2);
+    expect(report.unmentionedInWorldCount).toBe(1);
+    expect(report.unusedToggles).toEqual(['unused_opt']);
+    const sejinRow = report.rows.find((r) => r.id === 'sejin');
+    expect(sejinRow?.worldMentions[0]?.count).toBeGreaterThan(0);
+
+    const wtRes = await fetch(`${srv.url}/api/git/worktrees`);
+    expect(wtRes.status).toBe(200);
+    const wt = (await wtRes.json()) as { isGitRepo: boolean; worktrees: unknown[] };
+    expect(wt.isGitRepo).toBe(false);
+    expect(wt.worktrees).toEqual([]);
+  });
 });

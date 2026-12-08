@@ -26,6 +26,7 @@ export type ActiveSelection =
     }
   | { kind: 'entry'; uid: string }
   | { kind: 'roster' }
+  | { kind: 'docs-sync' }
   | { kind: 'settings'; tab?: 'appearance' | 'tokenizer' | 'ai' | 'mcp' };
 
 interface BotExplorerProps {
@@ -320,6 +321,13 @@ export function BotExplorer({
           onClick={() => onSelect({ kind: 'roster' })}
         >
           <span>🕸️ {t('itemRoster')}</span>
+        </button>
+        <button
+          type="button"
+          className={`nav-item ${selection.kind === 'docs-sync' ? 'active' : ''}`}
+          onClick={() => onSelect({ kind: 'docs-sync' })}
+        >
+          <span>📊 {t('itemDocsSync')}</span>
         </button>
         <button
           type="button"
