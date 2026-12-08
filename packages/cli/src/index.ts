@@ -1,10 +1,13 @@
-import { readFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
   compileProject,
   explainEntry,
+  generateStarterProjectFiles,
   getTokenizer,
+  importRisuPackageToFiles,
   parseManifest,
   probeBotIR,
   type Diagnostic,
@@ -66,6 +69,10 @@ const VALUE_FLAGS = new Set([
   '--port',
   '--host',
   '--tokenizer',
+  '--kind',
+  '--name',
+  '--id',
+  '--namespace',
 ]);
 const BOOLEAN_FLAGS = new Set([
   '--json',
@@ -76,6 +83,7 @@ const BOOLEAN_FLAGS = new Set([
   '--charx',
   '--module-charx',
   '--risum',
+  '--force',
 ]);
 
 function parseCliArgs(argv: string[]): ParsedArgs {
@@ -121,6 +129,8 @@ function printUsage(stdout: (s: string) => void): void {
       `tome ${TOME_CLI_VERSION} — Typed Ontology & Markdown Engine`,
       '',
       'Commands:',
+      '  tome init [dir] [--kind card|module] [--name <name>] [--id <id>] [--namespace <ns>] [--force]',
+      '  tome import <file.charx|file.module.charx|file.risum|file.json> [--out <dir>] [--id <id>] [--force]',
       '  tome check [--json] [--tokenizer approx|o200k|cl100k] [--target <dir>]',
       '  tome explain <id-or-title> [--target <dir>]',
       '  tome probe (<message> | --input <file>) [--seed <int>] [--tokenizer approx|o200k|cl100k] [--target <dir>]',
@@ -154,6 +164,103 @@ export async function runCli(argv: string[], io?: Partial<CliIo>): Promise<numbe
     const targetDir = path.resolve(cwd, targetArg);
 
     switch (parsed.command) {
+      case 'init': {
+        if (parsed.positionals.length > 1) {
+          throw new OperationalError(
+            `Usage: tome init [dir] [--kind card|module] [--name <name>] [--id <id>]`,
+          );
+        }
+        const destDir = path.resolve(cwd, parsed.positionals[0] ?? '.');
+        const force = Boolean(parsed.flags['--force']);
+        if (!force && existsSync(path.join(destDir, 'bot.yaml'))) {
+          throw new OperationalError(
+            `"${path.join(destDir, 'bot.yaml')}" already exists. Pass --force to overwrite.`,
+          );
+        }
+        const kindRaw = typeof parsed.flags['--kind'] === 'string' ? parsed.flags['--kind'] : 'card';
+        if (kindRaw !== 'card' && kindRaw !== 'module') {
+          throw new OperationalError(`Invalid --kind "${kindRaw}": expected "card" or "module"`);
+        }
+        const idArg =
+          typeof parsed.flags['--id'] === 'string'
+            ? parsed.flags['--id']
+            : path.basename(destDir);
+        const nameArg =
+          typeof parsed.flags['--name'] === 'string' ? parsed.flags['--name'] : idArg;
+        const nsArg =
+          typeof parsed.flags['--namespace'] === 'string' ? parsed.flags['--namespace'] : undefined;
+
+        const generated = generateStarterProjectFiles({
+          id: idArg,
+          name: nameArg,
+          kind: kindRaw,
+          namespace: nsArg,
+        });
+        await mkdir(destDir, { recursive: true });
+        for (const [rel, content] of Object.entries(generated.textFiles)) {
+          const abs = path.join(destDir, rel);
+          await mkdir(path.dirname(abs), { recursive: true });
+          await writeFile(abs, content, 'utf8');
+        }
+        stdout(
+          `Initialized TOME ${generated.kind} project "${generated.name}" (${generated.id}) in ${destDir}\n`,
+        );
+        return 0;
+      }
+
+      case 'import': {
+        if (parsed.positionals.length !== 1) {
+          throw new OperationalError(
+            `Usage: tome import <file.charx|file.module.charx|file.risum|file.json> [--out <dir>] [--id <id>] [--force]`,
+          );
+        }
+        const srcFile = path.resolve(cwd, parsed.positionals[0]!);
+        let rawBuf: Buffer;
+        try {
+          rawBuf = await readFile(srcFile);
+        } catch (err) {
+          throw new OperationalError(
+            `Cannot read "${srcFile}": ${err instanceof Error ? err.message : String(err)}`,
+          );
+        }
+
+        const idOverride = typeof parsed.flags['--id'] === 'string' ? parsed.flags['--id'] : undefined;
+        const imported = importRisuPackageToFiles({
+          filename: path.basename(srcFile),
+          bytes: new Uint8Array(rawBuf.buffer, rawBuf.byteOffset, rawBuf.byteLength),
+          idOverride,
+        });
+
+        const destDir =
+          typeof parsed.flags['--out'] === 'string'
+            ? path.resolve(cwd, parsed.flags['--out'])
+            : path.resolve(cwd, imported.id);
+        const force = Boolean(parsed.flags['--force']);
+        if (!force && existsSync(path.join(destDir, 'bot.yaml'))) {
+          throw new OperationalError(
+            `"${path.join(destDir, 'bot.yaml')}" already exists. Pass --force to overwrite.`,
+          );
+        }
+
+        await mkdir(destDir, { recursive: true });
+        for (const [rel, content] of Object.entries(imported.textFiles)) {
+          const abs = path.join(destDir, rel);
+          await mkdir(path.dirname(abs), { recursive: true });
+          await writeFile(abs, content, 'utf8');
+        }
+        for (const [rel, bytes] of Object.entries(imported.binaryFiles)) {
+          const abs = path.join(destDir, rel);
+          await mkdir(path.dirname(abs), { recursive: true });
+          await writeFile(abs, bytes);
+        }
+
+        stdout(
+          `Imported ${imported.kind} "${imported.name}" (${imported.id}) -> ${destDir}\n` +
+            `  folders=${imported.summary.folders}, entries=${imported.summary.entries}, greetings=${imported.summary.greetings}, regex=${imported.summary.regexScripts}, triggers=${imported.summary.triggers}, assets=${imported.summary.assets}\n`,
+        );
+        return 0;
+      }
+
       case 'check': {
         if (parsed.positionals.length > 0) {
           throw new OperationalError(`Unexpected arguments for "check": ${parsed.positionals.join(' ')}`);

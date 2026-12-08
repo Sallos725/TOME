@@ -19,3 +19,4 @@ export * from './rpack.js';
 export * from './risum.js';
 export * from './zip.js';
 export * from './charx.js';
+export * from './importer.js';
